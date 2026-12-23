@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f8b8d">
+<title>Mera Hisab</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="lock" class="lock hidden">
+  <div class="lock-box">
+    <div class="lock-logo">₨</div>
+    <h1 id="lockTitle">Mera Hisab</h1>
+    <p>Apna PIN likhein.</p>
+    <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">
+    <button class="btn primary big" id="unlockBtn">Unlock</button>
+    <p class="error" id="pinError"></p>
+  </div>
+</div>
+
+<header class="topbar">
+  <button class="icon-btn" id="menuBtn" title="Menu" aria-label="Menu">☰</button>
+  <div class="topbar-title" id="appName">Mera Hisab</div>
+  <button class="icon-btn" id="searchTopBtn" title="Search" aria-label="Search">🔍</button>
+</header>
+
+<div id="drawer" class="drawer hidden">
+  <div class="drawer-panel">
+    <div class="drawer-head">
+      <div class="drawer-app" id="drawerAppName">Mera Hisab</div>
+      <div class="drawer-sub">Apka hisab, apke phone mein</div>
+    </div>
+    <button class="drawer-item" data-go="accounts">▣&nbsp; All Accounts</button>
+    <button class="drawer-item" data-go="history">☰&nbsp; History</button>
+    <button class="drawer-item" data-go="more" data-scroll="importCard">⤒&nbsp; Import Hysab Kytab Data</button>
+    <button class="drawer-item" data-go="more" data-scroll="backupCard">⤓&nbsp; Backup</button>
+    <button class="drawer-item" data-go="more" data-scroll="budgetsCard">▤&nbsp; Monthly Budgets</button>
+    <button class="drawer-item" data-go="more" data-scroll="categoriesCard">✎&nbsp; Categories</button>
+    <button class="drawer-item" data-go="more" data-scroll="pinCard">⚿&nbsp; PIN Lock</button>
+    <button class="drawer-item" data-go="more" data-scroll="sampleCard">🧾&nbsp; Sample And Reset</button>
+    <p class="drawer-note">Data sirf isi phone mein rehta hai. Koi account ya login nahi.</p>
+  </div>
+</div>
+
+<main id="main">
+  <section id="view-home" class="view"></section>
+  <section id="view-money" class="view hidden"></section>
+  <section id="view-add" class="view hidden"></section>
+  <section id="view-savings" class="view hidden"></section>
+  <section id="view-insight" class="view hidden"></section>
+  <section id="view-history" class="view hidden"></section>
+  <section id="view-accounts" class="view hidden"></section>
+  <section id="view-more" class="view hidden"></section>
+</main>
+
+<nav class="tabbar">
+  <button data-view="home" class="tab active"><span class="tab-ico">⌂</span>Home</button>
+  <button data-view="money" class="tab"><span class="tab-ico">₨</span>Money</button>
+  <button data-view="add" class="tab add-tab"><span class="plus">+</span></button>
+  <button data-view="savings" class="tab"><span class="tab-ico">⚑</span>Savings</button>
+  <button data-view="insight" class="tab"><span class="tab-ico">📈</span>Insight</button>
+</nav>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

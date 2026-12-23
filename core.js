@@ -1,0 +1,661 @@
+/* Mera Hisab — core logic (pure functions, testable in Node and browser) */
+(function (root) {
+  'use strict';
+
+  var APP_NAME = 'Mera Hisab'; /* <-- RENAME HERE: one constant changes the app name everywhere */
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+  }
+
+  function parseAmount(v) {
+    if (v === null || v === undefined || v === '') return 0;
+    if (typeof v === 'number') return v;
+    var s = String(v).replace(/rs\.?/gi, '').replace(/pkr/gi, '').replace(/,/g, '').trim();
+    var neg = /^\(.*\)$/.test(s);
+    s = s.replace(/[()]/g, '');
+    var n = parseFloat(s);
+    if (isNaN(n)) return 0;
+    return neg ? -Math.abs(n) : n;
+  }
+  function isBlank(v) { return v === null || v === undefined || v === ''; }
+
+  /* Dates: accepts d/m/y, d-m-y, d.m.y, y-m-d, Excel serial, Date, "23 Dec 2026" */
+  function parseDate(v) {
+    if (isBlank(v)) return null;
+    if (v instanceof Date && !isNaN(v)) return toISO(v.getFullYear(), v.getMonth() + 1, v.getDate());
+    if (typeof v === 'number' && v > 20000 && v < 80000) {
+      var d = new Date(Math.round((v - 25569) * 86400 * 1000));
+      return toISO(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+    }
+    var s = String(v).trim();
+    var m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (m) return toISO(+m[1], +m[2], +m[3]);
+    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+    if (m) {
+      var y = +m[3]; if (y < 100) y += 2000;
+      return toISO(y, +m[2], +m[1]); /* day/month/year, as Hysab Kytab exports */
+    }
+    var months = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+    m = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3,9})[\s-](\d{2,4})/);
+    if (m && months[m[2].slice(0,3).toLowerCase()]) {
+      var y2 = +m[3]; if (y2 < 100) y2 += 2000;
+      return toISO(y2, months[m[2].slice(0,3).toLowerCase()], +m[1]);
+    }
+    m = s.match(/^([A-Za-z]{3,9})[\s-](\d{1,2}),?\s+(\d{4})/);
+    if (m && months[m[1].slice(0,3).toLowerCase()]) return toISO(+m[3], months[m[1].slice(0,3).toLowerCase()], +m[2]);
+    return null;
+  }
+  function toISO(y, mo, d) {
+    if (!y || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+
+  function normHeader(h) {
+    return String(h === null || h === undefined ? '' : h).toLowerCase().replace(/[^a-z]/g, '');
+  }
+
+  /* Alias lists are in PRIORITY order: earlier aliases win regardless of
+     column order (real ACCOUNT sheet has Balance Amount BEFORE Closing
+     Balance, and Closing must not be stolen by the movement column).
+     Real Hysab Kytab Export All headers:
+       ACTIVITIES: Voucher Type, Voucher Date, Voucher Amount, Description,
+         Category Name, Account Name, Tags, Events, Place, Travel Currency
+         Rate, Travel Currency Symbol, Travel Currency Amount,
+         Travel Location, Travel Date
+       ACCOUNT:  Title, Opening Balance, Balance Amount, Closing Balance
+       CATEGORY: Title, Balance Amount, Category Type */
+  var HEADER_MAP = {
+    type: ['vouchertype', 'type', 'activitytype', 'transactiontype', 'kind', 'activity'],
+    date: ['voucherdate', 'date', 'transactiondate', 'day'],
+    amount: ['voucheramount', 'amount', 'value', 'rs', 'pkr', 'money'],
+    description: ['description', 'narration', 'details', 'note', 'notes', 'particulars', 'remarks'],
+    category: ['categoryname', 'category', 'head'],
+    account: ['accountname', 'account', 'fromaccount', 'from', 'wallet', 'bank'],
+    toAccount: ['toaccountname', 'toaccount', 'destinationaccount', 'transferto', 'to'],
+    tags: ['tags', 'tag'],
+    events: ['events', 'event'],
+    place: ['place', 'location'],
+    travelRate: ['travelcurrencyrate'],
+    travelSymbol: ['travelcurrencysymbol'],
+    travelAmount: ['travelcurrencyamount'],
+    travelLocation: ['travellocation'],
+    travelDate: ['traveldate'],
+    name: ['title', 'name', 'accountname', 'account', 'categoryname', 'category'],
+    opening: ['openingbalance', 'opening', 'initialbalance', 'startingbalance'],
+    balanceAmount: ['balanceamount', 'balancemovement', 'movement'],
+    closing: ['closingbalance', 'closing', 'currentbalance', 'availablebalance', 'balance'],
+    kind: ['categorytype', 'type', 'kind']
+  };
+
+  function mapHeaders(row) {
+    var normed = (row || []).map(normHeader);
+    var map = {};
+    Object.keys(HEADER_MAP).forEach(function (field) {
+      var aliases = HEADER_MAP[field];
+      for (var a = 0; a < aliases.length; a++) {
+        var idx = normed.indexOf(aliases[a]);
+        if (idx !== -1) { map[field] = idx; break; }
+      }
+    });
+    return map;
+  }
+
+  function findHeaderRow(rows, mustHave) {
+    for (var i = 0; i < Math.min(rows.length, 10); i++) {
+      var map = mapHeaders(rows[i]);
+      var ok = mustHave.every(function (f) { return map[f] !== undefined; });
+      if (ok) return { index: i, map: map };
+    }
+    return null;
+  }
+
+  function normType(v, amount) {
+    var s = String(v || '').toLowerCase();
+    if (/transfer|move/.test(s)) return 'transfer';
+    if (/income|credit|received|earning|deposit/.test(s)) return 'income';
+    if (/expense|debit|spent|payment|withdraw/.test(s)) return 'expense';
+    if (amount > 0) return 'income';
+    return 'expense';
+  }
+
+  /* Occurrence-aware (multiset) dedupe: identical rows are legitimate and
+     are all kept on first import; re-importing the same file adds 0 because
+     applyImport counts how many copies of each key already exist. */
+  function dedupeKey(t) {
+    return [t.date, t.type, t.direction || '', Math.abs(t.amount).toFixed(2),
+      String(t.description || '').trim().toLowerCase(),
+      String(t.categoryName || '').trim().toLowerCase(),
+      String(t.accountName || '').trim().toLowerCase(),
+      String(t.toAccountName || '').trim().toLowerCase(),
+      String(t.tags || '').trim().toLowerCase(),
+      String(t.events || '').trim().toLowerCase(),
+      String(t.place || '').trim().toLowerCase()].join('|');
+  }
+
+  function eq(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
+  function keyOf(name) { return String(name || '').trim().toLowerCase(); }
+
+  /* Signed effect of a parsed/stored transaction on an account NAME. */
+  function signedForName(t, name) {
+    if (t.type === 'income') return eq(t.accountName, name) ? t.amount : 0;
+    if (t.type === 'expense') return eq(t.accountName, name) ? -t.amount : 0;
+    if (t.type === 'transfer') {
+      if (t.direction === 'in') return eq(t.accountName, name) ? t.amount : 0;
+      if (t.direction === 'out') return eq(t.accountName, name) ? -t.amount : 0;
+      var s = 0;
+      if (eq(t.accountName, name)) s -= t.amount;
+      if (eq(t.toAccountName, name)) s += t.amount;
+      return s;
+    }
+    return 0;
+  }
+
+  /*
+   * Parse a Hysab Kytab Export All workbook.
+   * sheets: { sheetName: [ [cell,...], ... ] }
+   * Transfer rows in the real export are DOUBLE-LEG: a negative leg on the
+   * source account and a positive leg on the destination, same date+amount.
+   * Legs are paired (FIFO within date+amount+description+tags+events+place)
+   * into single transfer records; any unpaired leg keeps its direction
+   * ('out'/'in') so balances still reconcile exactly.
+   */
+  function parseHysabWorkbook(sheets) {
+    var names = Object.keys(sheets || {});
+    function pick(patterns) {
+      for (var i = 0; i < patterns.length; i++) {
+        for (var j = 0; j < names.length; j++) {
+          if (patterns[i].test(names[j])) return sheets[names[j]];
+        }
+      }
+      return null;
+    }
+    var actRows = pick([/activit/i, /transaction/i, /entries/i]) || (names.length === 1 ? sheets[names[0]] : null);
+    var accRows = pick([/^account/i, /accounts/i, /wallet/i]);
+    var catRows = pick([/categor/i]);
+    var warnings = [];
+    var accounts = [], categories = [], transactions = [], skipped = 0;
+    var rawCounts = { income: 0, expense: 0, transferLegs: 0 };
+
+    if (accRows) {
+      var ah = findHeaderRow(accRows, ['name']);
+      if (ah) {
+        for (var i = ah.index + 1; i < accRows.length; i++) {
+          var r = accRows[i]; if (!r) continue;
+          var nm = String(r[ah.map.name] || '').trim();
+          if (!nm) continue;
+          accounts.push({
+            name: nm,
+            opening: (ah.map.opening !== undefined && !isBlank(r[ah.map.opening])) ? parseAmount(r[ah.map.opening]) : null,
+            balanceAmount: (ah.map.balanceAmount !== undefined && !isBlank(r[ah.map.balanceAmount])) ? parseAmount(r[ah.map.balanceAmount]) : null,
+            closing: (ah.map.closing !== undefined && !isBlank(r[ah.map.closing])) ? parseAmount(r[ah.map.closing]) : null,
+            fromSheet: true, archived: false, includeInTotal: true
+          });
+        }
+      }
+    }
+    var hasAccountSheet = accounts.length > 0;
+
+    if (catRows) {
+      var ch = findHeaderRow(catRows, ['name']);
+      if (ch) {
+        for (var j = ch.index + 1; j < catRows.length; j++) {
+          var cr = catRows[j]; if (!cr) continue;
+          var cn = String(cr[ch.map.name] || '').trim();
+          if (!cn) continue;
+          var kindRaw = ch.map.kind !== undefined ? String(cr[ch.map.kind] || '').toLowerCase() : '';
+          categories.push({
+            name: cn,
+            kind: /income|credit/.test(kindRaw) ? 'income' : 'expense',
+            /* Expense Balance Amount in the file is a positive magnitude;
+               it is recomputed from transactions below, never trusted. */
+            fileBalanceAmount: (ch.map.balanceAmount !== undefined && !isBlank(cr[ch.map.balanceAmount])) ? parseAmount(cr[ch.map.balanceAmount]) : null
+          });
+        }
+      }
+    }
+    if (!actRows) { warnings.push('ACTIVITIES sheet nahi mili.'); return finish(); }
+
+    var th = findHeaderRow(actRows, ['date', 'amount']);
+    if (!th) { warnings.push('Date aur Amount walay columns nahi mile.'); return finish(); }
+
+    function cell(row, field) {
+      return th.map[field] !== undefined ? String(row[th.map[field]] || '').trim() : '';
+    }
+
+    var pendingLegs = {}; /* pairing key -> queue of unmatched legs */
+    var pairedTransfers = 0, unpairedLegs = 0;
+
+    for (var k = th.index + 1; k < actRows.length; k++) {
+      var row = actRows[k];
+      if (!row || row.every(isBlank)) continue;
+      var date = parseDate(row[th.map.date]);
+      var rawAmount = parseAmount(row[th.map.amount]);
+      if (!date || rawAmount === 0) { skipped++; continue; }
+      var type = normType(th.map.type !== undefined ? row[th.map.type] : '', rawAmount);
+      var accountName = cell(row, 'account');
+      var toAccountName = cell(row, 'toAccount');
+      var t = {
+        type: type,
+        date: date,
+        amount: Math.abs(rawAmount),
+        description: cell(row, 'description'),
+        categoryName: cell(row, 'category'),
+        accountName: accountName || 'Cash',
+        toAccountName: '',
+        direction: '',
+        tags: cell(row, 'tags'),
+        events: cell(row, 'events'),
+        place: cell(row, 'place')
+      };
+      var travel = {};
+      if (cell(row, 'travelRate')) travel.rate = parseAmount(row[th.map.travelRate]);
+      if (cell(row, 'travelSymbol')) travel.symbol = cell(row, 'travelSymbol');
+      if (cell(row, 'travelAmount')) travel.amount = parseAmount(row[th.map.travelAmount]);
+      if (cell(row, 'travelLocation')) travel.location = cell(row, 'travelLocation');
+      if (cell(row, 'travelDate')) travel.date = parseDate(row[th.map.travelDate]) || cell(row, 'travelDate');
+      if (Object.keys(travel).length) t.travel = travel;
+
+      if (type === 'transfer') {
+        rawCounts.transferLegs++;
+        if (toAccountName) {
+          /* Single-row transfer with explicit destination (older/generic format) */
+          t.toAccountName = toAccountName;
+          t.dedupeKey = dedupeKey(t);
+          transactions.push(t);
+          continue;
+        }
+        var parts = t.accountName.split(/\s*(?:->|→|>)\s*/);
+        if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
+          t.accountName = parts[0].trim();
+          t.toAccountName = parts[1].trim();
+          t.dedupeKey = dedupeKey(t);
+          transactions.push(t);
+          continue;
+        }
+        /* Double-leg transfer: negative = out of this account,
+           positive = into this account. Pair opposite legs. */
+        t.direction = rawAmount < 0 ? 'out' : 'in';
+        var pairKey = [t.date, t.amount.toFixed(2), t.description.toLowerCase(),
+          t.tags.toLowerCase(), t.events.toLowerCase(), t.place.toLowerCase()].join('|');
+        var queue = pendingLegs[pairKey] || (pendingLegs[pairKey] = []);
+        var matchIdx = -1;
+        for (var q = 0; q < queue.length; q++) {
+          if (queue[q].direction !== t.direction) { matchIdx = q; break; }
+        }
+        if (matchIdx === -1) {
+          queue.push(t);
+        } else {
+          var leg = queue.splice(matchIdx, 1)[0];
+          var outLeg = leg.direction === 'out' ? leg : t;
+          var inLeg = leg.direction === 'in' ? leg : t;
+          var paired = {
+            type: 'transfer', date: t.date, amount: t.amount,
+            description: outLeg.description || inLeg.description,
+            categoryName: outLeg.categoryName || inLeg.categoryName,
+            accountName: outLeg.accountName, toAccountName: inLeg.accountName,
+            direction: '', tags: outLeg.tags || inLeg.tags,
+            events: outLeg.events || inLeg.events, place: outLeg.place || inLeg.place
+          };
+          if (outLeg.travel || inLeg.travel) paired.travel = outLeg.travel || inLeg.travel;
+          paired.dedupeKey = dedupeKey(paired);
+          transactions.push(paired);
+          pairedTransfers++;
+        }
+        continue;
+      }
+
+      rawCounts[type]++;
+      t.dedupeKey = dedupeKey(t);
+      transactions.push(t);
+    }
+
+    /* Any legs left unmatched keep their direction — balances stay exact. */
+    Object.keys(pendingLegs).forEach(function (pk) {
+      pendingLegs[pk].forEach(function (leg) {
+        leg.dedupeKey = dedupeKey(leg);
+        transactions.push(leg);
+        unpairedLegs++;
+      });
+    });
+    if (unpairedLegs) warnings.push(unpairedLegs + ' transfer entries ka doosra hissa nahi mila; woh direction ke saath rakhi gayi hain taake balance theek rahe.');
+
+    return finish();
+
+    function finish() {
+      /* Infer accounts/categories only seen inside transactions.
+         Accounts missing from the ACCOUNT sheet are deleted/closed ones:
+         auto-create with opening 0, archived (hidden by default),
+         history intact. With no ACCOUNT sheet at all, inferred accounts
+         are the real ones and stay visible. */
+      var seenAcc = {}, seenCat = {};
+      accounts.forEach(function (a) { seenAcc[keyOf(a.name)] = true; });
+      categories.forEach(function (c) { seenCat[keyOf(c.name) + '|' + c.kind] = true; });
+      var autoCreated = 0;
+      transactions.forEach(function (t) {
+        [t.accountName, t.toAccountName].forEach(function (n) {
+          if (n && !seenAcc[keyOf(n)]) {
+            seenAcc[keyOf(n)] = true;
+            accounts.push({
+              name: n, opening: 0, balanceAmount: null, closing: null,
+              fromSheet: false, archived: hasAccountSheet,
+              /* Verified against the old app: its What You Have total is the
+                 sum of ACCOUNT-sheet closing balances only, so auto-created
+                 archived accounts are EXCLUDED from the total by default.
+                 The per-account toggle can include any of them again. */
+              includeInTotal: !hasAccountSheet
+            });
+            autoCreated++;
+          }
+        });
+        if (t.categoryName && t.type !== 'transfer') {
+          var key = keyOf(t.categoryName) + '|' + t.type;
+          if (!seenCat[key]) { seenCat[key] = true; categories.push({ name: t.categoryName, kind: t.type, fileBalanceAmount: null }); }
+        }
+      });
+
+      /* Single-pass net per account name + per category (no O(A x T)). */
+      var netByAcc = {}, catTotals = {};
+      transactions.forEach(function (t) {
+        if (t.type === 'transfer' && !t.direction) {
+          netByAcc[keyOf(t.accountName)] = (netByAcc[keyOf(t.accountName)] || 0) - t.amount;
+          if (t.toAccountName) netByAcc[keyOf(t.toAccountName)] = (netByAcc[keyOf(t.toAccountName)] || 0) + t.amount;
+        } else {
+          netByAcc[keyOf(t.accountName)] = (netByAcc[keyOf(t.accountName)] || 0) + signedForName(t, t.accountName);
+        }
+        if (t.type === 'income' || t.type === 'expense') {
+          var ck = keyOf(t.categoryName) + '|' + t.type;
+          catTotals[ck] = (catTotals[ck] || 0) + t.amount;
+        }
+      });
+
+      var recon = { checked: 0, passed: 0, failed: [] };
+      accounts.forEach(function (a) {
+        var net = netByAcc[keyOf(a.name)] || 0;
+        a.netFromTransactions = net;
+        if (a.opening === null && a.closing !== null) a.opening = a.closing - net;
+        if (a.opening === null) a.opening = 0;
+        a.computedClosing = a.opening + net;
+        if (a.fromSheet && (a.closing !== null || a.balanceAmount !== null)) {
+          recon.checked++;
+          var closingOk = a.closing === null || Math.abs(a.computedClosing - a.closing) < 0.5;
+          var movementOk = a.balanceAmount === null || Math.abs(net - a.balanceAmount) < 0.5;
+          a.reconciled = closingOk && movementOk;
+          if (a.reconciled) recon.passed++;
+          else recon.failed.push({ name: a.name, computedClosing: a.computedClosing, fileClosing: a.closing, net: net, fileBalanceAmount: a.balanceAmount });
+        } else {
+          a.reconciled = null;
+        }
+      });
+      categories.forEach(function (c) {
+        c.computedTotal = catTotals[keyOf(c.name) + '|' + c.kind] || 0;
+      });
+
+      var dates = transactions.map(function (t) { return t.date; }).sort();
+      var counts = { income: 0, expense: 0, transfer: 0 };
+      transactions.forEach(function (t) { counts[t.type]++; });
+
+      return {
+        accounts: accounts, categories: categories, transactions: transactions,
+        skipped: skipped, warnings: warnings,
+        summary: {
+          counts: counts, rawCounts: rawCounts,
+          pairedTransfers: pairedTransfers, unpairedLegs: unpairedLegs,
+          totalRows: rawCounts.income + rawCounts.expense + rawCounts.transferLegs,
+          dateFrom: dates[0] || '', dateTo: dates[dates.length - 1] || '',
+          accountCount: accounts.length, autoCreatedAccounts: autoCreated,
+          categoryCount: categories.length,
+          reconciliation: recon
+        }
+      };
+    }
+  }
+
+  /* ---- State maths (single pass; safe with 10k+ transactions) ---- */
+  function accountBalances(state) {
+    var bal = {};
+    state.accounts.forEach(function (a) { bal[a.id] = a.opening || 0; });
+    state.transactions.forEach(function (t) {
+      if (t.type === 'income') { if (bal[t.accountId] !== undefined) bal[t.accountId] += t.amount; }
+      else if (t.type === 'expense') { if (bal[t.accountId] !== undefined) bal[t.accountId] -= t.amount; }
+      else if (t.type === 'transfer') {
+        if (t.direction === 'in') { if (bal[t.accountId] !== undefined) bal[t.accountId] += t.amount; }
+        else if (t.direction === 'out') { if (bal[t.accountId] !== undefined) bal[t.accountId] -= t.amount; }
+        else {
+          if (bal[t.accountId] !== undefined) bal[t.accountId] -= t.amount;
+          if (t.toAccountId && bal[t.toAccountId] !== undefined) bal[t.toAccountId] += t.amount;
+        }
+      }
+    });
+    return bal;
+  }
+  function accountBalance(state, accountId) {
+    var bal = accountBalances(state);
+    return bal[accountId] || 0;
+  }
+  function totalBalance(state, balances) {
+    var bal = balances || accountBalances(state);
+    return state.accounts.reduce(function (s, a) {
+      return a.includeInTotal === false ? s : s + (bal[a.id] || 0);
+    }, 0);
+  }
+  function monthKey(iso) { return String(iso || '').slice(0, 7); }
+  function monthTotals(state, mk) {
+    var income = 0, expense = 0;
+    state.transactions.forEach(function (t) {
+      if (monthKey(t.date) !== mk) return;
+      if (t.type === 'income') income += t.amount;
+      if (t.type === 'expense') expense += t.amount;
+    });
+    return { income: income, expense: expense, net: income - expense };
+  }
+  function categoryByKind(state, mk, kind) {
+    var by = {}, names = {};
+    state.categories.forEach(function (c) { names[c.id] = c.name; });
+    state.transactions.forEach(function (t) {
+      if (t.type !== kind || monthKey(t.date) !== mk) return;
+      by[t.categoryId || 'none'] = (by[t.categoryId || 'none'] || 0) + t.amount;
+    });
+    return Object.keys(by).map(function (id) {
+      return { categoryId: id, name: names[id] || 'Other', amount: by[id] };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+  }
+  function expenseByCategory(state, mk) { return categoryByKind(state, mk, 'expense'); }
+  function incomeByCategory(state, mk) { return categoryByKind(state, mk, 'income'); }
+
+  /* Donut chart maths: items [{name, amount}] -> segments with share/pct
+     and cumulative start/end fractions (0..1) for SVG stroke rendering.
+     Percentages are rounded for display; shares stay exact so the ring
+     always closes. Empty/zero input returns []. */
+  function donutSegments(items) {
+    var list = (items || []).filter(function (i) { return i && i.amount > 0; });
+    var total = list.reduce(function (s, i) { return s + i.amount; }, 0);
+    if (!total) return [];
+    var acc = 0;
+    return list.map(function (i) {
+      var share = i.amount / total;
+      var seg = {
+        categoryId: i.categoryId || '', name: i.name, amount: i.amount,
+        share: share, pct: Math.round(share * 100),
+        start: acc, end: acc + share
+      };
+      acc += share;
+      return seg;
+    });
+  }
+
+  /* '2026-12' shifted by delta months -> '2027-01' etc. */
+  function monthShift(mk, delta) {
+    var p = String(mk || '').split('-');
+    var y = +p[0], m = +p[1];
+    if (!y || !m) return mk;
+    var idx = (y * 12 + (m - 1)) + delta;
+    var ny = Math.floor(idx / 12), nm = (idx % 12) + 1;
+    return ny + '-' + String(nm).padStart(2, '0');
+  }
+
+  /* ---- Savings goals ---- */
+  function goalProgress(goal) {
+    var target = Math.max(0, (goal && goal.target) || 0);
+    var saved = Math.max(0, (goal && goal.saved) || 0);
+    return {
+      target: target, saved: saved,
+      left: Math.max(0, target - saved),
+      pct: target ? Math.min(100, Math.round(saved / target * 100)) : 0,
+      done: target > 0 && saved >= target
+    };
+  }
+  function savingsTotals(state) {
+    var goals = (state && state.savingsGoals) || [];
+    return {
+      count: goals.length,
+      target: goals.reduce(function (s, g) { return s + Math.max(0, g.target || 0); }, 0),
+      saved: goals.reduce(function (s, g) { return s + Math.max(0, g.saved || 0); }, 0)
+    };
+  }
+  function spentByCategory(state, mk) {
+    var by = {};
+    state.transactions.forEach(function (t) {
+      if (t.type === 'expense' && monthKey(t.date) === mk) {
+        by[t.categoryId || ''] = (by[t.categoryId || ''] || 0) + t.amount;
+      }
+    });
+    return by;
+  }
+  function budgetSpent(state, budget, mk) {
+    return spentByCategory(state, mk)[budget.categoryId] || 0;
+  }
+
+  /* How many of the parsed transactions are already in state (multiset). */
+  function countDuplicates(state, parsed) {
+    var counts = {};
+    state.transactions.forEach(function (t) {
+      if (t.dedupeKey) counts[t.dedupeKey] = (counts[t.dedupeKey] || 0) + 1;
+    });
+    var dup = 0;
+    parsed.transactions.forEach(function (pt) {
+      if (counts[pt.dedupeKey] > 0) { counts[pt.dedupeKey]--; dup++; }
+    });
+    return dup;
+  }
+
+  /* Apply a parsed import onto state. Returns counts. Multiset dedupe:
+     first import keeps every legitimate duplicate row; re-import adds 0. */
+  function applyImport(state, parsed) {
+    var added = { accounts: 0, categories: 0, transactions: 0, duplicates: 0 };
+    var accByName = {}, catByKey = {};
+    state.accounts.forEach(function (a) { accByName[keyOf(a.name)] = a; });
+    state.categories.forEach(function (c) { catByKey[keyOf(c.name) + '|' + c.kind] = c; });
+    var hadTransactions = state.transactions.length > 0;
+
+    parsed.accounts.forEach(function (pa) {
+      var existing = accByName[keyOf(pa.name)];
+      if (!existing) {
+        var acc = {
+          id: uid(), name: pa.name, opening: pa.opening || 0,
+          archived: !!pa.archived, includeInTotal: pa.includeInTotal !== false,
+          autoCreated: !!pa.archived && !pa.fromSheet
+        };
+        state.accounts.push(acc); accByName[keyOf(pa.name)] = acc; added.accounts++;
+      } else if (!hadTransactions && pa.opening) {
+        /* Fresh state with a seed account (e.g. Cash 0): adopt file opening
+           so balances match the old app exactly. Never overwrite later. */
+        existing.opening = pa.opening;
+        if (pa.archived) {
+          existing.archived = true;
+          existing.autoCreated = !pa.fromSheet;
+          if (existing.autoCreated) existing.includeInTotal = false;
+        }
+      }
+    });
+    parsed.categories.forEach(function (pc) {
+      var key = keyOf(pc.name) + '|' + pc.kind;
+      if (!catByKey[key]) {
+        var cat = { id: uid(), name: pc.name, kind: pc.kind };
+        state.categories.push(cat); catByKey[key] = cat; added.categories++;
+      }
+    });
+
+    var existingCounts = {};
+    state.transactions.forEach(function (t) {
+      if (t.dedupeKey) existingCounts[t.dedupeKey] = (existingCounts[t.dedupeKey] || 0) + 1;
+    });
+    parsed.transactions.forEach(function (pt) {
+      if (existingCounts[pt.dedupeKey] > 0) {
+        existingCounts[pt.dedupeKey]--;
+        added.duplicates++;
+        return;
+      }
+      var acc = accByName[keyOf(pt.accountName || 'Cash')];
+      var toAcc = pt.toAccountName ? accByName[keyOf(pt.toAccountName)] : null;
+      var cat = (pt.categoryName && pt.type !== 'transfer')
+        ? catByKey[keyOf(pt.categoryName) + '|' + pt.type] : null;
+      var tx = {
+        id: uid(), type: pt.type, date: pt.date, amount: pt.amount,
+        description: pt.description || '', categoryId: cat ? cat.id : '',
+        accountId: acc ? acc.id : '', toAccountId: toAcc ? toAcc.id : '',
+        direction: pt.direction || '',
+        tags: pt.tags || '', events: pt.events || '', place: pt.place || '',
+        dedupeKey: pt.dedupeKey
+      };
+      if (pt.travel) tx.travel = pt.travel;
+      state.transactions.push(tx);
+      added.transactions++;
+    });
+    return added;
+  }
+
+  function defaultCategories() {
+    var exp = ['Groceries', 'Food & Dining', 'Transport', 'Fuel', 'Utilities', 'Rent', 'Medical', 'Shopping', 'Clothing', 'Education', 'Mobile & Internet', 'Family', 'Charity / Zakat', 'Entertainment', 'Travel', 'Home Maintenance', 'Other Expense'];
+    var inc = ['Salary', 'Business Income', 'Clinic Income', 'Rent Received', 'Other Income'];
+    return exp.map(function (n) { return { id: uid(), name: n, kind: 'expense' }; })
+      .concat(inc.map(function (n) { return { id: uid(), name: n, kind: 'income' }; }));
+  }
+  function emptyState() {
+    return {
+      version: 3,
+      accounts: [{ id: uid(), name: 'Cash', opening: 0, archived: false, includeInTotal: true }],
+      categories: defaultCategories(),
+      transactions: [], budgets: [], savingsGoals: [],
+      settings: { pinHash: '' }, sampleData: false
+    };
+  }
+  /* Fill defaults on state loaded from storage/backup (older versions). */
+  function normalizeState(s) {
+    if (!s || !Array.isArray(s.accounts)) return emptyState();
+    s.version = 3;
+    s.categories = Array.isArray(s.categories) ? s.categories : defaultCategories();
+    s.transactions = Array.isArray(s.transactions) ? s.transactions : [];
+    s.budgets = Array.isArray(s.budgets) ? s.budgets : [];
+    s.savingsGoals = Array.isArray(s.savingsGoals) ? s.savingsGoals : [];
+    s.savingsGoals.forEach(function (g) {
+      if (!g.id) g.id = uid();
+      g.name = String(g.name || 'Goal');
+      g.target = Math.max(0, +g.target || 0);
+      g.saved = Math.max(0, +g.saved || 0);
+    });
+    s.settings = s.settings || { pinHash: '' };
+    s.accounts.forEach(function (a) {
+      if (a.archived === undefined) a.archived = false;
+      if (a.includeInTotal === undefined) a.includeInTotal = true;
+      if (a.opening === undefined) a.opening = 0;
+    });
+    return s;
+  }
+
+  var api = {
+    APP_NAME: APP_NAME, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
+    parseHysabWorkbook: parseHysabWorkbook, dedupeKey: dedupeKey,
+    accountBalance: accountBalance, accountBalances: accountBalances,
+    totalBalance: totalBalance, monthTotals: monthTotals,
+    expenseByCategory: expenseByCategory, incomeByCategory: incomeByCategory,
+    categoryByKind: categoryByKind, donutSegments: donutSegments,
+    monthShift: monthShift, goalProgress: goalProgress, savingsTotals: savingsTotals,
+    budgetSpent: budgetSpent,
+    spentByCategory: spentByCategory, countDuplicates: countDuplicates,
+    applyImport: applyImport, emptyState: emptyState, normalizeState: normalizeState,
+    monthKey: monthKey
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.MeraHisabCore = api;
+})(typeof window !== 'undefined' ? window : globalThis);
