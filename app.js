@@ -157,15 +157,29 @@
       '<text x="100" y="94" text-anchor="middle" class="donut-centre">' + esc(totalLabel || 'Total') + '</text>' +
       '<text x="100" y="116" text-anchor="middle" class="donut-total">' + esc(pkr(total)) + '</text></svg></div>';
   }
-  function breakdownDetails(items) {
+  /* opts: {pct:true, icon:true} — Home shows dot + name + amount only;
+     Insight keeps the percentage (and icon). */
+  function breakdownDetails(items, opts) {
+    opts = opts || {};
     var segs = C.donutSegments(items);
     if (!segs.length) return '';
     return segs.map(function (s, i) {
       return '<div class="detail-row"><span class="dot" style="background:' + DONUT_COLORS[i % DONUT_COLORS.length] + '"></span>' +
-        '<span class="ico">' + catIcon(s.name) + '</span>' +
-        '<span class="nm">' + esc(s.name) + ' <span class="pct">' + s.pct + '%</span></span>' +
+        (opts.icon ? '<span class="ico">' + catIcon(s.name) + '</span>' : '') +
+        '<span class="nm">' + esc(s.name) +
+        (opts.pct ? ' <span class="pct">' + s.pct + '%</span>' : '') + '</span>' +
         '<span class="amt">' + pkr(s.amount) + '</span></div>';
     }).join('');
+  }
+  /* Brand-coloured logo badge for bank/wallet accounts; person/cash icon
+     otherwise. Auto-matches existing account names (JazzCash, JSK, BAHL…). */
+  function bankBadgeHTML(account, big) {
+    var bank = C.accountBank(account);
+    if (bank) {
+      return '<span class="bank-badge' + (big ? ' big' : '') + '" style="background:' + bank.color + '">' + esc(bank.short) + '</span>';
+    }
+    return '<span style="font-size:' + (big ? '26px' : '20px') + '">' +
+      (C.accountKind(account) === 'cash' ? '💵' : '👤') + '</span>';
   }
   /* Month selector shared by Money / History / Insight (old app style):
      prev month | CURRENT MONTH | next month | calendar jump. */
@@ -198,7 +212,8 @@
     var html = '<div class="acc-grid">';
     shown.forEach(function (a) {
       var b = balances[a.id] || 0;
-      html += '<div class="acc-card" data-acc="' + a.id + '"><div class="nm">' + esc(a.name) + '</div>' +
+      html += '<div class="acc-card" data-acc="' + a.id + '">' + bankBadgeHTML(a) +
+        '<div class="nm">' + esc(a.name) + '</div>' +
         '<div class="bal' + (b < 0 ? ' neg' : '') + '">' + pkr(b) + '</div></div>';
     });
     html += '<div class="acc-card add-tile" id="addTileBtn" title="Add Account">+</div></div>';
@@ -222,8 +237,10 @@
     var t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(t._h); t._h = setTimeout(function () { t.classList.add('hidden'); }, 3400);
   }
+  /* Most recent first: newest date on top, and within a date the
+     last-entered transaction first (entry sequence). Never alphabetical. */
   function sortedTx() {
-    return state.transactions.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    return C.sortRecent(state.transactions);
   }
 
   /* ---------- Navigation ---------- */
@@ -327,6 +344,16 @@
 
     var html = '';
     if (state.sampleData) html += '<div class="card" style="background:#fdf4e0;border-color:#ecd9a8"><b>Sample Data Chal Raha Hai</b><div class="muted">Ye sirf dekhne ke liye hai, apka asal hisab nahi. Menu mein ja kar sample clear kar sakte hain.</div></div>';
+    if (!state.sampleData && C.backupDue(state)) {
+      var lastB = state.settings.lastBackupAt;
+      html += '<div class="card backup-banner"><b>Backup Ka Waqt Ho Gaya Hai</b>' +
+        '<div class="muted">' + (lastB
+          ? 'Aakhri backup ' + fmtDate(lastB.slice(0, 10)) + ' ko liya tha. '
+          : 'Abhi tak koi backup nahi liya. ') +
+        'Ek tap mein backup file nikaal kar Google Drive ya email mein rakh lein, taake hisab hamesha mehfooz rahe.</div>' +
+        '<button class="btn primary" id="homeBackupBtn">Backup Now</button> ' +
+        '<button class="btn" id="homeBackupShareBtn">Share Backup</button></div>';
+    }
 
     if (isEmpty) {
       html += '<div class="card empty"><div class="glyph">🧾</div><h2>Apna Purana Hisab Le Aayein</h2>' +
@@ -352,6 +379,7 @@
       (byCat.length
         ? '<div class="muted" style="text-align:center;margin:4px 0 8px">Expense Details</div>' + breakdownDetails(byCat.slice(0, 8))
         : '') +
+      (byCat.length ? '<p class="muted" style="text-align:center;margin:10px 0 0">Percentage dekhne ke liye neeche <b>Insight</b> tab kholein.</p>' : '') +
       '</div>';
 
     if (state.budgets.length) {
@@ -379,6 +407,8 @@
     var sb = $('homeSampleBtn'); if (sb) sb.addEventListener('click', loadSample);
     var sa = $('seeAllBtn'); if (sa) sa.addEventListener('click', function () { historyAllMonths = true; show('history'); });
     var aa = $('allAccBtn'); if (aa) aa.addEventListener('click', function () { show('accounts'); });
+    var hb = $('homeBackupBtn'); if (hb) hb.addEventListener('click', function () { exportJSON(); renderHome(); });
+    var hs = $('homeBackupShareBtn'); if (hs) hs.addEventListener('click', function () { shareBackup(); });
   }
 
   /* ---------- Money tab ---------- */
@@ -538,7 +568,7 @@
       '<h2>' + (isExp ? 'Expenses Breakdown' : 'Income Breakdown') + '</h2>' +
       donutSVG(items, isExp ? 'Expense' : 'Income') +
       (items.length
-        ? '<div class="muted" style="text-align:center;margin:4px 0 8px">' + (isExp ? 'Expense Details' : 'Income Details') + '</div>' + breakdownDetails(items)
+        ? '<div class="muted" style="text-align:center;margin:4px 0 8px">' + (isExp ? 'Expense Details' : 'Income Details') + '</div>' + breakdownDetails(items, { pct: true, icon: true })
         : '<p class="muted" style="text-align:center">Is mahine koi ' + (isExp ? 'expense' : 'income') + ' entry nahi hai.</p>') +
       '</div>';
 
@@ -637,7 +667,9 @@
     var balances = C.accountBalances(state);
     function accOptions(sel) {
       return state.accounts.filter(function (a) { return !a.archived || a.id === sel; }).map(function (a) {
-        return '<option value="' + a.id + '"' + (sel === a.id ? ' selected' : '') + '>' + esc(a.name) + ' (' + money(balances[a.id] || 0) + ')</option>';
+        var bank = C.accountBank(a);
+        return '<option value="' + a.id + '"' + (sel === a.id ? ' selected' : '') + '>' +
+          (bank ? '[' + esc(bank.short) + '] ' : '') + esc(a.name) + ' (' + money(balances[a.id] || 0) + ')</option>';
       }).join('');
     }
     var isLeg = !!(t && t.type === 'transfer' && t.direction);
@@ -647,7 +679,6 @@
         return '<button type="button" data-type="' + x + '" class="' + (type === x ? 'sel-' + x : '') + '">' + x.charAt(0).toUpperCase() + x.slice(1) + '</button>';
       }).join('') + '</div>' +
       '<label>Amount (Rs.)</label><input id="txAmount" type="number" inputmode="decimal" min="0" step="any" required placeholder="0" value="' + (t ? t.amount : '') + '">' +
-      '<label>Date</label><input id="txDate" type="date" required value="' + (t ? t.date : todayISO()) + '">' +
       '<div id="catWrap"><label>Category</label><select id="txCategory"></select></div>' +
       '<label id="accLabel">Account</label><select id="txAccount">' + accOptions(t ? t.accountId : (state.accounts.filter(function (a) { return !a.archived; })[0] || state.accounts[0] || {}).id) + '</select>' +
       '<div id="toWrap" class="hidden"><label>To Account</label><select id="txToAccount">' + accOptions(t ? t.toAccountId : (state.accounts.filter(function (a) { return !a.archived; })[1] || {}).id) + '</select></div>' +
@@ -655,6 +686,12 @@
       '<label>Description</label><input id="txDesc" placeholder="Maslan: Petrol, Ghar ka rashan" value="' + esc(t ? t.description : '') + '">' +
       '<label>Tags (Optional)</label><input id="txTags" placeholder="Maslan: clinic, ghar" value="' + esc(t ? t.tags : '') + '">' +
       '<label>Place (Optional)</label><input id="txPlace" placeholder="Maslan: Lahore" value="' + esc(t ? t.place : '') + '">' +
+      /* Small date corner at the bottom: Current Date (today) or Custom Date */
+      '<div class="date-corner"><span class="dc-label">Date:</span>' +
+      '<span class="date-toggle">' +
+      '<button type="button" data-date-mode="current" class="' + (t ? '' : 'sel') + '">Current Date</button>' +
+      '<button type="button" data-date-mode="custom" class="' + (t ? 'sel' : '') + '">Custom Date</button></span>' +
+      '<input id="txDate" type="date" value="' + (t ? t.date : todayISO()) + '"' + (t ? '' : ' class="hidden"') + '></div>' +
       '<button class="btn primary big" type="submit">' + (t ? 'Save Changes' : 'Save Transaction') + '</button>' +
       (t ? '<button class="btn danger big" type="button" id="txDelete">Delete Transaction</button>' : '') +
       '</form></div>';
@@ -670,14 +707,27 @@
       b.addEventListener('click', function () { type = b.dataset.type; syncType(); });
     });
     syncType();
+    var dateMode = t ? 'custom' : 'current';
+    el.querySelectorAll('[data-date-mode]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        dateMode = b.dataset.dateMode;
+        el.querySelectorAll('[data-date-mode]').forEach(function (x) {
+          x.classList.toggle('sel', x.dataset.dateMode === dateMode);
+        });
+        $('txDate').classList.toggle('hidden', dateMode === 'current');
+        if (dateMode === 'current') $('txDate').value = todayISO();
+      });
+    });
 
     $('txForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var amount = parseFloat($('txAmount').value);
       if (!amount || amount <= 0) { toast('Amount theek likhein.'); return; }
       if (type === 'transfer' && !isLeg && $('txAccount').value === $('txToAccount').value) { toast('From aur To account alag hone chahiye.'); return; }
+      var chosenDate = dateMode === 'current' ? todayISO() : $('txDate').value;
+      if (!chosenDate) { toast('Date select karein.'); return; }
       var data = {
-        type: type, amount: amount, date: $('txDate').value,
+        type: type, amount: amount, date: chosenDate,
         categoryId: type === 'transfer' ? (t ? t.categoryId || '' : '') : $('txCategory').value,
         accountId: $('txAccount').value,
         toAccountId: type === 'transfer' && !isLeg ? $('txToAccount').value : '',
@@ -687,7 +737,7 @@
       };
       data.dedupeKey = C.dedupeKey({ date: data.date, type: data.type, direction: data.direction, amount: data.amount, description: data.description, categoryName: type === 'transfer' ? 'No Category' : catName(data.categoryId), accountName: accName(data.accountId), toAccountName: accName(data.toAccountId), tags: data.tags, events: data.events, place: data.place });
       if (t) { Object.assign(t, data); toast('Transaction update ho gayi.'); }
-      else { data.id = C.uid(); state.transactions.push(data); toast('Transaction save ho gayi.'); }
+      else { data.id = C.uid(); data.seq = C.nextSeq(state); state.transactions.push(data); toast('Transaction save ho gayi.'); }
       save(); editingTxId = null; show('home');
     });
     var del = $('txDelete');
@@ -703,18 +753,10 @@
     var el = $('view-accounts');
     var balances = C.accountBalances(state);
     var total = C.totalBalance(state, balances);
-    function accIcon(a) {
-      var n = a.name.toLowerCase();
-      if (/cash/.test(n)) return '💵';
-      if (/bank|hbl|meezan|alfalah|raqm|mashriq|habib/.test(n)) return '🏦';
-      if (/jazz|easy|upaisa|wallet/.test(n)) return '📱';
-      if (/saving/.test(n)) return '💰';
-      return '👤';
-    }
     function accRow(a) {
       var b = balances[a.id] || 0;
       return '<div class="tx" data-edit-acc="' + a.id + '">' +
-        '<span class="ico">' + accIcon(a) + '</span>' +
+        '<span class="acc-ico">' + bankBadgeHTML(a) + '</span>' +
         '<div class="mid"><div class="desc">' + esc(a.name) +
         (a.includeInTotal === false ? ' <span class="pill warn">Total se bahar</span>' : '') + '</div>' +
         '<div class="meta">Opening: ' + pkr(a.opening || 0) + '</div></div>' +
@@ -749,10 +791,67 @@
   function closeModal() { $('modal').classList.add('hidden'); }
   $('modal').addEventListener('click', function (e) { if (e.target === $('modal')) closeModal(); });
 
+  /* Add Account: first choose Add a Person or Add a Bank (searchable list
+     of all Pakistani banks, wallets and e-banks). Editing keeps the form. */
   function accountModal(a) {
-    openModal('<h2>' + (a ? 'Edit Account' : 'Add Account') + '</h2>' +
-      '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Account Name</label>' +
-      '<input id="mAccName" placeholder="Maslan: Cash, Meezan Bank, JazzCash" value="' + esc(a ? a.name : '') + '">' +
+    if (a) { accountFormModal(a, null); return; }
+    openModal('<h2>Add Account</h2>' +
+      '<p class="muted">Pehle ye select karein ke account kis ka hai.</p>' +
+      '<div class="choice-grid">' +
+      '<button class="choice-card" id="addPersonBtn"><span class="glyph">👤</span>Add a Person<small>Kisi shakhs ke saath hisab — naam likh kar account banayein</small></button>' +
+      '<button class="choice-card" id="addBankBtn"><span class="glyph">🏦</span>Add a Bank<small>Tamam Pakistani banks, JazzCash, EasyPaisa aur wallets ki list</small></button>' +
+      '</div>' +
+      '<button class="btn big" id="mCancel">Cancel</button>');
+    $('mCancel').addEventListener('click', closeModal);
+    $('addPersonBtn').addEventListener('click', function () { accountFormModal(null, { kind: 'person' }); });
+    $('addBankBtn').addEventListener('click', bankPickerModal);
+  }
+  function bankPickerModal() {
+    function listHTML(q) {
+      q = (q || '').toLowerCase();
+      var items = C.BANKS.filter(function (b) {
+        return !q || b.name.toLowerCase().indexOf(q) !== -1 ||
+          b.short.toLowerCase().indexOf(q) !== -1 ||
+          b.aliases.join(' ').indexOf(q) !== -1;
+      });
+      if (!items.length) return '<p class="muted" style="padding:14px">Koi bank nahi mila. Naam dobara likh kar dekhein.</p>';
+      return items.map(function (b) {
+        return '<button class="bank-item" data-bank="' + b.id + '">' +
+          '<span class="bank-badge big" style="background:' + b.color + '">' + esc(b.short) + '</span>' +
+          '<span class="bn">' + esc(b.name) + '</span><span class="bk">' + esc(b.kind) + '</span></button>';
+      }).join('');
+    }
+    openModal('<h2>Add a Bank</h2>' +
+      '<p class="muted">Apna bank ya wallet select karein. Account par usi ka logo badge lagega.</p>' +
+      '<input id="bankSearch" placeholder="Bank search karein — maslan JazzCash, Meezan, HBL">' +
+      '<div class="bank-list" id="bankList">' + listHTML('') + '</div>' +
+      '<button class="btn big" id="mBack">Back</button>');
+    function bind() {
+      $('bankList').querySelectorAll('[data-bank]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var bank = C.bankById(b.dataset.bank);
+          accountFormModal(null, { kind: 'bank', bank: bank });
+        });
+      });
+    }
+    bind();
+    $('bankSearch').addEventListener('input', function (e) {
+      $('bankList').innerHTML = listHTML(e.target.value.trim());
+      bind();
+    });
+    $('mBack').addEventListener('click', function () { accountModal(null); });
+  }
+  function accountFormModal(a, choice) {
+    var bank = a ? C.accountBank(a) : (choice && choice.bank ? choice.bank : null);
+    var isPerson = a ? C.accountKind(a) === 'person' : !!(choice && choice.kind === 'person');
+    var title = a ? 'Edit Account' : (bank ? 'Add a Bank' : 'Add a Person');
+    openModal('<h2>' + title + '</h2>' +
+      (bank ? '<p>' + bankBadgeHTML({ bankId: bank.id, name: bank.name }, true) +
+        ' <b>' + esc(bank.name) + '</b></p>' : '') +
+      '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">' +
+        (bank ? 'Account Name (Branch Ya Number Bhi Likh Sakte Hain)' : 'Person Name') + '</label>' +
+      '<input id="mAccName" placeholder="' + (bank ? 'Maslan: ' + esc(bank.name) + ' — Main Branch' : 'Maslan: Ahmed Bhai') +
+        '" value="' + esc(a ? a.name : (bank ? bank.name : '')) + '">' +
       '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Opening Balance (Rs.)</label>' +
       '<input id="mAccOpening" type="number" inputmode="decimal" step="any" value="' + (a ? a.opening || 0 : 0) + '">' +
       '<label class="check-row"><input type="checkbox" id="mAccInclude"' + (!a || a.includeInTotal !== false ? ' checked' : '') + '> Include in What You Have (kul total mein shamil karein)</label>' +
@@ -767,8 +866,15 @@
       var opening = parseFloat($('mAccOpening').value) || 0;
       var include = $('mAccInclude').checked;
       var archived = $('mAccArchived').checked;
-      if (a) { a.name = name; a.opening = opening; a.includeInTotal = include; a.archived = archived; }
-      else state.accounts.push({ id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived });
+      if (a) {
+        a.name = name; a.opening = opening; a.includeInTotal = include; a.archived = archived;
+        if (!a.bankId && !isPerson) { var m = C.matchBank(name); if (m) a.bankId = m.id; }
+      } else {
+        state.accounts.push({
+          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived,
+          bankId: bank ? bank.id : '', kind: bank ? 'bank' : 'person'
+        });
+      }
       save(); closeModal(); render(); toast('Account save ho gaya.');
     });
     var d = $('mAccDelete');
@@ -806,8 +912,20 @@
       '<div id="importStatus" class="muted" style="margin-top:10px"></div></div>' +
 
       '<div class="card" id="backupCard"><h2>Backup — Data Kabhi Na Phanse</h2>' +
-      '<p class="muted">Apka data sirf isi phone mein hai, kisi server par nahi. Mahine mein aik dafa backup file nikaal kar Google Drive ya apne email mein rakh lein. Phone badle ya app band bhi ho jaye, ye file apka hisab wapas le aayegi.</p>' +
-      '<button class="btn primary big" id="exportJsonBtn">Download Full Backup (JSON)</button>' +
+      '<p class="muted">Apka data sirf isi phone mein hai, kisi server par nahi. Backup file nikaal kar Google Drive ya apne email mein rakh lein. Phone badle ya app band bhi ho jaye, ye file apka hisab wapas le aayegi.</p>' +
+      '<p class="muted"><b>Last Backup:</b> ' + (state.settings.lastBackupAt
+        ? fmtDate(state.settings.lastBackupAt.slice(0, 10)) : 'Abhi tak koi backup nahi liya') + '</p>' +
+      '<button class="btn primary big" id="exportJsonBtn">Backup Now</button>' +
+      '<button class="btn big" id="shareBackupBtn">Share Backup (Google Drive Mein Save Karein)</button>' +
+      '<label style="display:block;font-weight:700;color:var(--muted);margin:16px 0 6px">Auto Backup Reminder</label>' +
+      '<select id="backupReminderSel">' +
+      '<option value="daily"' + (state.settings.backupReminder === 'daily' ? ' selected' : '') + '>Daily — Har Roz Yaad Dilayein</option>' +
+      '<option value="weekly"' + (state.settings.backupReminder === 'weekly' ? ' selected' : '') + '>Weekly — Har Haftay Yaad Dilayein</option>' +
+      '<option value="off"' + (state.settings.backupReminder === 'off' ? ' selected' : '') + '>Off — Yaad Na Dilayein</option></select>' +
+      '<p class="muted">Reminder on ho to waqt aane par Home screen par backup ka banner aa jayega, ek tap mein backup ho jayega. Kisi bhi waqt yahan se Backup Now bhi kar sakte hain.</p>' +
+      '<div style="background:#fdf4e0;border:1px solid #ecd9a8;border-radius:12px;padding:12px 14px;margin:12px 0">' +
+      '<b>Google Drive Backup — Setup Baaki Hai</b>' +
+      '<div class="muted">Google account se khud-ba-khud Drive par backup ke liye ek dafa Google ki taraf se setup karna hoga, woh abhi baaki hai — is liye woh option abhi kaam nahi karta. Tab tak <b>Share Backup</b> se file seedha Google Drive app mein save kar lein, yehi sab se mehfooz tareeqa hai.</div></div>' +
       '<button class="btn big" id="exportCsvBtn">Download Transactions (CSV / Excel)</button>' +
       '<label style="display:block;font-weight:700;color:var(--muted);margin:16px 0 6px">Restore From Backup File</label>' +
       '<input type="file" id="restoreFile" accept=".json">' +
@@ -834,7 +952,12 @@
       '<p class="muted" style="text-align:center">' + esc(C.APP_NAME) + ' · Data sirf isi phone mein rehta hai · Koi account ya login nahi</p>';
 
     $('importFile').addEventListener('change', handleImportFile);
-    $('exportJsonBtn').addEventListener('click', exportJSON);
+    $('exportJsonBtn').addEventListener('click', function () { exportJSON(); renderMore(); });
+    $('shareBackupBtn').addEventListener('click', shareBackup);
+    $('backupReminderSel').addEventListener('change', function (e) {
+      state.settings.backupReminder = e.target.value; save();
+      toast(e.target.value === 'off' ? 'Backup reminder band ho gaya.' : 'Backup reminder lag gaya.');
+    });
     $('exportCsvBtn').addEventListener('click', exportCSV);
     $('restoreFile').addEventListener('change', handleRestore);
     $('addBudgetBtn').addEventListener('click', function () { budgetModal(null); });
@@ -1009,7 +1132,7 @@
       if (state.sampleData) { /* importing real data replaces sample */
         state.transactions = []; state.budgets = []; state.sampleData = false;
         state.savingsGoals = (state.savingsGoals || []).filter(function (g) { return g.name.indexOf('Sample ') !== 0; });
-        state.accounts = state.accounts.filter(function (a) { return a.name === 'Cash'; });
+        state.accounts = state.accounts.filter(function (a) { return a.name === 'Cash' && !a.sample; });
         state.accounts.forEach(function (a) { a.opening = 0; });
       }
       var added = C.applyImport(state, p);
@@ -1032,10 +1155,38 @@
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
   }
+  function backupPayload() {
+    return { app: C.APP_NAME, exportedAt: new Date().toISOString(), state: state };
+  }
+  function markBackupDone() {
+    state.settings.lastBackupAt = new Date().toISOString();
+    save();
+  }
   function exportJSON() {
-    var payload = { app: C.APP_NAME, exportedAt: new Date().toISOString(), state: state };
-    download('mera-hisab-backup-' + todayISO() + '.json', JSON.stringify(payload, null, 2), 'application/json');
+    download('mera-hisab-backup-' + todayISO() + '.json', JSON.stringify(backupPayload(), null, 2), 'application/json');
+    markBackupDone();
     toast('Backup file download ho gayi. Ise Drive ya email mein rakh lein.');
+  }
+  /* Share the backup file (Google Drive app, email, WhatsApp…) when the
+     phone supports it; otherwise fall back to a plain download. */
+  function shareBackup() {
+    var name = 'mera-hisab-backup-' + todayISO() + '.json';
+    var text = JSON.stringify(backupPayload(), null, 2);
+    try {
+      var file = new File([text], name, { type: 'application/json' });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: C.APP_NAME + ' Backup' }).then(function () {
+          markBackupDone();
+          toast('Backup share ho gaya.');
+          if (view === 'more') renderMore();
+          if (view === 'home') renderHome();
+        }).catch(function () { /* user cancelled the share sheet */ });
+        return;
+      }
+    } catch (e) { /* fall through to download */ }
+    exportJSON();
+    toast('Share is phone par nahi chala, backup file download kar di hai. Ise Drive mein rakh lein.');
+    if (view === 'more') renderMore();
   }
   function csvCell(v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; }
   function exportCSV() {
@@ -1065,8 +1216,16 @@
       if (!confirm('Sample data apke asal data ke saath mil jayega. Behtar hai pehle backup nikaal lein. Phir bhi load karein?')) return;
     }
     var cash = state.accounts[0];
-    var bank = { id: C.uid(), name: 'Sample Bank', opening: 150000, archived: false, includeInTotal: true };
-    state.accounts.push(bank);
+    function sampleAcc(name, opening, bankId) {
+      var a = { id: C.uid(), name: name, opening: opening, archived: false, includeInTotal: true, bankId: bankId || '', sample: true };
+      state.accounts.push(a); return a;
+    }
+    var bank = sampleAcc('Meezan Bank — Main Branch Lahore', 150000, 'meezan');
+    var jazz = sampleAcc('JazzCash', 8500, 'jazzcash');
+    var easy = sampleAcc('EasyPaisa', 4200, 'easypaisa');
+    var hbl = sampleAcc('HBL', 64000, 'hbl');
+    var person = sampleAcc('Ahmed Bhai (Sample)', -12000, '');
+    person.kind = 'person';
     /* Cash opening comfortably covers sample cash expenses (balance stays positive) */
     cash.opening = (cash.opening || 0) + 45000;
     function cat(name, kind) { return state.categories.filter(function (c) { return c.name === name && c.kind === kind; })[0].id; }
@@ -1075,6 +1234,7 @@
     function d(day) { return mk + '-' + String(Math.min(day, todayDay, 28)).padStart(2, '0'); }
     var rows = [
       ['income', 1, 200000, 'Sample Salary', cat('Salary', 'income'), bank.id],
+      ['expense', 1, 60000, 'Sample Rent Paid', cat('Rent', 'expense'), bank.id],
       ['income', 4, 35000, 'Sample Clinic Income', cat('Clinic Income', 'income'), bank.id],
       ['income', 8, 15000, 'Sample Other Income', cat('Other Income', 'income'), cash.id],
       ['expense', 2, 18500, 'Sample Ghar Ka Rashan', cat('Groceries', 'expense'), cash.id],
@@ -1082,10 +1242,12 @@
       ['expense', 5, 12500, 'Sample Bijli Ka Bill', cat('Utilities', 'expense'), bank.id],
       ['expense', 7, 4500, 'Sample Dawai', cat('Medical', 'expense'), cash.id],
       ['expense', 9, 9000, 'Sample Shopping', cat('Shopping', 'expense'), bank.id],
-      ['expense', 11, 7500, 'Sample Khana', cat('Food & Dining', 'expense'), cash.id]
+      ['expense', 11, 7500, 'Sample Khana', cat('Food & Dining', 'expense'), cash.id],
+      ['expense', 12, 1500, 'Sample Mobile Load', cat('Mobile & Internet', 'expense'), jazz.id],
+      ['expense', 13, 2200, 'Sample Internet Bill', cat('Mobile & Internet', 'expense'), easy.id]
     ];
     rows.forEach(function (r) {
-      state.transactions.push({ id: C.uid(), type: r[0], date: d(r[1]), amount: r[2], description: r[3], categoryId: r[4], accountId: r[5], toAccountId: '', direction: '', tags: 'sample', events: '', place: '', dedupeKey: 'sample-' + r[3] });
+      state.transactions.push({ id: C.uid(), seq: C.nextSeq(state), type: r[0], date: d(r[1]), amount: r[2], description: r[3], categoryId: r[4], accountId: r[5], toAccountId: '', direction: '', tags: 'sample', events: '', place: '', dedupeKey: 'sample-' + r[3] });
     });
     state.budgets.push({ id: C.uid(), categoryId: cat('Shopping', 'expense'), amount: 25000 });
     if (!state.savingsGoals) state.savingsGoals = [];
@@ -1096,7 +1258,7 @@
   }
   function clearSample() {
     state.transactions = state.transactions.filter(function (t) { return (t.tags || '').indexOf('sample') === -1; });
-    state.accounts = state.accounts.filter(function (a) { return a.name !== 'Sample Bank'; });
+    state.accounts = state.accounts.filter(function (a) { return !a.sample && a.name !== 'Sample Bank'; });
     if (state.accounts[0]) state.accounts[0].opening = Math.max(0, (state.accounts[0].opening || 0) - 45000);
     state.budgets = [];
     state.savingsGoals = (state.savingsGoals || []).filter(function (g) { return g.name.indexOf('Sample ') !== 0; });

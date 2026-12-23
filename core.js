@@ -551,10 +551,12 @@
     parsed.accounts.forEach(function (pa) {
       var existing = accByName[keyOf(pa.name)];
       if (!existing) {
+        var brand = matchBank(pa.name);
         var acc = {
           id: uid(), name: pa.name, opening: pa.opening || 0,
           archived: !!pa.archived, includeInTotal: pa.includeInTotal !== false,
-          autoCreated: !!pa.archived && !pa.fromSheet
+          autoCreated: !!pa.archived && !pa.fromSheet,
+          bankId: brand ? brand.id : ''
         };
         state.accounts.push(acc); accByName[keyOf(pa.name)] = acc; added.accounts++;
       } else if (!hadTransactions && pa.opening) {
@@ -591,7 +593,7 @@
       var cat = (pt.categoryName && pt.type !== 'transfer')
         ? catByKey[keyOf(pt.categoryName) + '|' + pt.type] : null;
       var tx = {
-        id: uid(), type: pt.type, date: pt.date, amount: pt.amount,
+        id: uid(), seq: nextSeq(state), type: pt.type, date: pt.date, amount: pt.amount,
         description: pt.description || '', categoryId: cat ? cat.id : '',
         accountId: acc ? acc.id : '', toAccountId: toAcc ? toAcc.id : '',
         direction: pt.direction || '',
@@ -613,17 +615,17 @@
   }
   function emptyState() {
     return {
-      version: 3,
-      accounts: [{ id: uid(), name: 'Cash', opening: 0, archived: false, includeInTotal: true }],
+      version: 4, nextSeq: 0,
+      accounts: [{ id: uid(), name: 'Cash', opening: 0, archived: false, includeInTotal: true, bankId: '', kind: 'cash' }],
       categories: defaultCategories(),
       transactions: [], budgets: [], savingsGoals: [],
-      settings: { pinHash: '' }, sampleData: false
+      settings: { pinHash: '', backupReminder: 'weekly', lastBackupAt: '' }, sampleData: false
     };
   }
   /* Fill defaults on state loaded from storage/backup (older versions). */
   function normalizeState(s) {
     if (!s || !Array.isArray(s.accounts)) return emptyState();
-    s.version = 3;
+    s.version = 4;
     s.categories = Array.isArray(s.categories) ? s.categories : defaultCategories();
     s.transactions = Array.isArray(s.transactions) ? s.transactions : [];
     s.budgets = Array.isArray(s.budgets) ? s.budgets : [];
@@ -634,17 +636,171 @@
       g.target = Math.max(0, +g.target || 0);
       g.saved = Math.max(0, +g.saved || 0);
     });
-    s.settings = s.settings || { pinHash: '' };
+    s.settings = s.settings || {};
+    if (s.settings.pinHash === undefined) s.settings.pinHash = '';
+    if (['daily', 'weekly', 'off'].indexOf(s.settings.backupReminder) === -1) s.settings.backupReminder = 'weekly';
+    if (s.settings.lastBackupAt === undefined) s.settings.lastBackupAt = '';
     s.accounts.forEach(function (a) {
       if (a.archived === undefined) a.archived = false;
       if (a.includeInTotal === undefined) a.includeInTotal = true;
       if (a.opening === undefined) a.opening = 0;
+      if (!a.bankId && a.kind !== 'person') {
+        var brand = matchBank(a.name);
+        a.bankId = brand ? brand.id : '';
+      }
     });
+    /* Entry sequence: older data has none — stored order is import/entry
+       order, so number it once; new entries continue from nextSeq. */
+    var maxSeq = s.nextSeq || 0;
+    s.transactions.forEach(function (t, i) {
+      if (typeof t.seq !== 'number') t.seq = i + 1;
+      if (t.seq > maxSeq) maxSeq = t.seq;
+    });
+    s.nextSeq = maxSeq;
     return s;
   }
 
+  /* ---- Pakistani banks / wallets / e-banks (logo-style badges) ----
+     Clean brand-coloured badges with the brand short name. No trademark
+     logo image files are copied into this repo. */
+  var BANKS = [
+    { id: 'jazzcash', name: 'JazzCash', short: 'JazzCash', color: '#c8102e', kind: 'Wallet', aliases: ['jazzcash', 'jazz cash', 'mobilink'] },
+    { id: 'easypaisa', name: 'EasyPaisa', short: 'EasyPaisa', color: '#4caf50', kind: 'Wallet', aliases: ['easypaisa', 'easy paisa', 'telenor'] },
+    { id: 'upaisa', name: 'Upaisa', short: 'Upaisa', color: '#f26522', kind: 'Wallet', aliases: ['upaisa', 'u paisa'] },
+    { id: 'sadapay', name: 'SadaPay', short: 'SadaPay', color: '#00a99d', kind: 'E-Bank', aliases: ['sadapay', 'sada pay'] },
+    { id: 'nayapay', name: 'NayaPay', short: 'NayaPay', color: '#5b2ee5', kind: 'E-Bank', aliases: ['nayapay', 'naya pay'] },
+    { id: 'zindigi', name: 'Zindigi', short: 'Zindigi', color: '#7b1fa2', kind: 'E-Bank', aliases: ['zindigi'] },
+    { id: 'raqami', name: 'Raqami Islamic Digital Bank', short: 'Raqami', color: '#00695c', kind: 'E-Bank', aliases: ['raqami'] },
+    { id: 'mashreq', name: 'Mashreq Bank Pakistan', short: 'Mashreq', color: '#e31837', kind: 'E-Bank', aliases: ['mashreq'] },
+    { id: 'hugobank', name: 'HugoBank', short: 'HugoBank', color: '#111111', kind: 'E-Bank', aliases: ['hugobank', 'hugo bank'] },
+    { id: 'raast', name: 'Raast', short: 'Raast', color: '#0b6e4f', kind: 'Wallet', aliases: ['raast'] },
+    { id: 'hbl', name: 'HBL (Habib Bank)', short: 'HBL', color: '#007a63', kind: 'Bank', aliases: ['hbl', 'habib bank limited', 'habib bank ltd'] },
+    { id: 'mcb', name: 'MCB Bank', short: 'MCB', color: '#00539f', kind: 'Bank', aliases: ['mcb bank', 'mcb', 'muslim commercial bank'] },
+    { id: 'ubl', name: 'UBL (United Bank)', short: 'UBL', color: '#004b8d', kind: 'Bank', aliases: ['ubl', 'united bank'] },
+    { id: 'nbp', name: 'National Bank of Pakistan', short: 'NBP', color: '#006a4e', kind: 'Bank', aliases: ['nbp', 'national bank'] },
+    { id: 'meezan', name: 'Meezan Bank', short: 'Meezan', color: '#7a1f2b', kind: 'Bank', aliases: ['meezan'] },
+    { id: 'bank-al-habib', name: 'Bank AL Habib', short: 'AL Habib', color: '#8a6d1d', kind: 'Bank', aliases: ['bank al habib', 'al habib bank', 'bahl'] },
+    { id: 'bank-alfalah', name: 'Bank Alfalah', short: 'Alfalah', color: '#d22630', kind: 'Bank', aliases: ['alfalah', 'bank alfalah'] },
+    { id: 'allied', name: 'Allied Bank', short: 'Allied', color: '#f26522', kind: 'Bank', aliases: ['allied bank', 'abl'] },
+    { id: 'askari', name: 'Askari Bank', short: 'Askari', color: '#003da5', kind: 'Bank', aliases: ['askari'] },
+    { id: 'faysal', name: 'Faysal Bank', short: 'Faysal', color: '#00594f', kind: 'Bank', aliases: ['faysal'] },
+    { id: 'habib-metro', name: 'Habib Metropolitan Bank', short: 'Habib Metro', color: '#003087', kind: 'Bank', aliases: ['habib metropolitan', 'habib metro', 'hmb'] },
+    { id: 'standard-chartered', name: 'Standard Chartered', short: 'StanChart', color: '#0072aa', kind: 'Bank', aliases: ['standard chartered', 'stanchart', 'scb'] },
+    { id: 'js-bank', name: 'JS Bank', short: 'JS Bank', color: '#003366', kind: 'Bank', aliases: ['js bank', 'jsk', 'jsb', 'jahangir siddiqui'] },
+    { id: 'soneri', name: 'Soneri Bank', short: 'Soneri', color: '#a6192e', kind: 'Bank', aliases: ['soneri'] },
+    { id: 'bop', name: 'Bank of Punjab', short: 'BOP', color: '#00594f', kind: 'Bank', aliases: ['bank of punjab', 'bop'] },
+    { id: 'bok', name: 'Bank of Khyber', short: 'BOK', color: '#006341', kind: 'Bank', aliases: ['bank of khyber', 'bok'] },
+    { id: 'sindh-bank', name: 'Sindh Bank', short: 'Sindh Bank', color: '#7a1f2b', kind: 'Bank', aliases: ['sindh bank'] },
+    { id: 'summit', name: 'Summit Bank', short: 'Summit', color: '#002855', kind: 'Bank', aliases: ['summit bank'] },
+    { id: 'silkbank', name: 'Silkbank', short: 'Silkbank', color: '#5e2590', kind: 'Bank', aliases: ['silkbank', 'silk bank'] },
+    { id: 'samba', name: 'Samba Bank', short: 'Samba', color: '#003087', kind: 'Bank', aliases: ['samba bank', 'samba'] },
+    { id: 'ztbl', name: 'Zarai Taraqiati Bank', short: 'ZTBL', color: '#2e7d32', kind: 'Bank', aliases: ['zarai taraqiati', 'ztbl'] },
+    { id: 'dubai-islamic', name: 'Dubai Islamic Bank', short: 'Dubai Islamic', color: '#006341', kind: 'Bank', aliases: ['dubai islamic', 'dib'] },
+    { id: 'al-baraka', name: 'Al Baraka Bank', short: 'Al Baraka', color: '#a6192e', kind: 'Bank', aliases: ['al baraka', 'albaraka'] },
+    { id: 'bankislami', name: 'BankIslami', short: 'BankIslami', color: '#00594f', kind: 'Bank', aliases: ['bankislami', 'bank islami'] },
+    { id: 'mcb-islamic', name: 'MCB Islamic Bank', short: 'MCB Islamic', color: '#006a4e', kind: 'Bank', aliases: ['mcb islamic'] },
+    { id: 'first-women', name: 'First Women Bank', short: 'FWBL', color: '#c2185b', kind: 'Bank', aliases: ['first women bank', 'fwbl'] },
+    { id: 'sme-bank', name: 'SME Bank', short: 'SME Bank', color: '#455a64', kind: 'Bank', aliases: ['sme bank'] },
+    { id: 'idbp', name: 'Industrial Development Bank', short: 'IDBP', color: '#37474f', kind: 'Bank', aliases: ['industrial development bank', 'idbp'] },
+    { id: 'khushhali', name: 'Khushhali Microfinance Bank', short: 'Khushhali', color: '#00838f', kind: 'Microfinance', aliases: ['khushhali'] },
+    { id: 'finca', name: 'FINCA Microfinance Bank', short: 'FINCA', color: '#d22630', kind: 'Microfinance', aliases: ['finca'] },
+    { id: 'u-microfinance', name: 'U Microfinance Bank', short: 'U Bank', color: '#f26522', kind: 'Microfinance', aliases: ['u microfinance', 'u bank'] },
+    { id: 'telenor-microfinance', name: 'Telenor Microfinance Bank', short: 'TMB', color: '#0096d6', kind: 'Microfinance', aliases: ['telenor microfinance', 'tmb'] },
+    { id: 'mobilink-microfinance', name: 'Mobilink Microfinance Bank', short: 'MMBL', color: '#c8102e', kind: 'Microfinance', aliases: ['mobilink microfinance', 'mmbl'] },
+    { id: 'nrsp', name: 'NRSP Microfinance Bank', short: 'NRSP', color: '#2e7d32', kind: 'Microfinance', aliases: ['nrsp'] },
+    { id: 'advans', name: 'Advans Pakistan Microfinance', short: 'Advans', color: '#6a1b9a', kind: 'Microfinance', aliases: ['advans'] },
+    { id: 'apna', name: 'APNA Microfinance Bank', short: 'APNA', color: '#00838f', kind: 'Microfinance', aliases: ['apna microfinance', 'apna bank'] },
+    { id: 'pak-oman', name: 'Pak Oman Microfinance Bank', short: 'Pak Oman', color: '#455a64', kind: 'Microfinance', aliases: ['pak oman'] },
+    { id: 'first-microfinance', name: 'First MicroFinanceBank', short: 'FMFB', color: '#00695c', kind: 'Microfinance', aliases: ['first microfinance', 'fmfb'] },
+    { id: 'waseela', name: 'Waseela Microfinance Bank', short: 'Waseela', color: '#7b1fa2', kind: 'Microfinance', aliases: ['waseela'] }
+  ];
+  function normName(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  /* Match an account name to a bank/wallet brand. Distinctive aliases may
+     appear anywhere ("My JazzCash"); short aliases must be a whole token
+     or the start, so person names do not false-match. Longest alias wins. */
+  function matchBank(name) {
+    var n = normName(name);
+    if (!n) return null;
+    var padded = ' ' + n + ' ';
+    var best = null, bestLen = 0;
+    BANKS.forEach(function (b) {
+      b.aliases.forEach(function (al) {
+        var a = normName(al);
+        var hit = a.length >= 5
+          ? padded.indexOf(' ' + a + ' ') !== -1 || n === a || n.indexOf(a + ' ') === 0 || padded.indexOf(' ' + a) !== -1 && n.slice(-a.length) === a
+          : padded.indexOf(' ' + a + ' ') !== -1;
+        /* compact forms like "jazzcash" also match spaced "jazz cash" input
+           via its own alias; single-token brands match inside compounds */
+        if (!hit && a.indexOf(' ') === -1 && a.length >= 6 && n.replace(/ /g, '').indexOf(a) !== -1) hit = true;
+        if (hit && a.length > bestLen) { best = b; bestLen = a.length; }
+      });
+    });
+    return best;
+  }
+  function bankById(id) {
+    for (var i = 0; i < BANKS.length; i++) if (BANKS[i].id === id) return BANKS[i];
+    return null;
+  }
+  /* 'bank' | 'cash' | 'person' for an account, honouring a stored bankId. */
+  function accountKind(account) {
+    if (!account) return 'person';
+    if (account.bankId && bankById(account.bankId)) return 'bank';
+    if (account.kind === 'person') return 'person';
+    if (matchBank(account.name)) return 'bank';
+    if (/\bcash\b/i.test(account.name || '')) return 'cash';
+    return 'person';
+  }
+  function accountBank(account) {
+    if (!account) return null;
+    if (account.bankId) { var b = bankById(account.bankId); if (b) return b; }
+    if (account.kind === 'person') return null;
+    return matchBank(account.name);
+  }
+
+  /* ---- Recent-first ordering ----
+     Newest date first; within a date, the later-entered transaction first
+     (seq desc). Imported rows keep file order as their sequence, so the
+     last row of the file for a date shows on top — never alphabetical. */
+  function sortRecent(transactions) {
+    return (transactions || []).map(function (t, i) { return { t: t, i: i }; })
+      .sort(function (x, y) {
+        if (x.t.date !== y.t.date) return x.t.date < y.t.date ? 1 : -1;
+        var sx = typeof x.t.seq === 'number' ? x.t.seq : x.i;
+        var sy = typeof y.t.seq === 'number' ? y.t.seq : y.i;
+        if (sx !== sy) return sy - sx;
+        return y.i - x.i;
+      }).map(function (x) { return x.t; });
+  }
+  function nextSeq(state) {
+    var max = state.nextSeq || 0;
+    if (!max) state.transactions.forEach(function (t) { if ((t.seq || 0) > max) max = t.seq; });
+    state.nextSeq = max + 1;
+    return state.nextSeq;
+  }
+
+  /* ---- Backup reminder ---- */
+  function backupDue(state, now) {
+    var s = (state && state.settings) || {};
+    var mode = s.backupReminder || 'weekly';
+    if (mode === 'off') return false;
+    if (!state.transactions || !state.transactions.length) return false;
+    if (!s.lastBackupAt) return true;
+    var days = mode === 'daily' ? 1 : 7;
+    var last = new Date(s.lastBackupAt).getTime();
+    var cur = now ? new Date(now).getTime() : Date.now();
+    if (isNaN(last)) return true;
+    return cur - last >= days * 24 * 60 * 60 * 1000;
+  }
+
+  var TAB_ORDER = ['home', 'money', 'add', 'insight', 'savings'];
+
   var api = {
     APP_NAME: APP_NAME, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
+    BANKS: BANKS, TAB_ORDER: TAB_ORDER, matchBank: matchBank, bankById: bankById,
+    accountKind: accountKind, accountBank: accountBank,
+    sortRecent: sortRecent, nextSeq: nextSeq, backupDue: backupDue,
     parseHysabWorkbook: parseHysabWorkbook, dedupeKey: dedupeKey,
     accountBalance: accountBalance, accountBalances: accountBalances,
     totalBalance: totalBalance, monthTotals: monthTotals,
