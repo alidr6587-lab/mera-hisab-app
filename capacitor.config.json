@@ -1,1 +1,1 @@
-{"appId":"com.merahisab.app","appName":"Mera Hisab","webDir":"www"}
+{"appId":"com.merahisab.app","appName":"Mera Hisab","server":{"cleartext":false,"url":"https://mera-hisab-app.vercel.app"},"webDir":"www"}
