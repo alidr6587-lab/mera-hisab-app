@@ -609,8 +609,10 @@
           id: uid(), name: pa.name, opening: pa.opening || 0,
           archived: !!pa.archived, includeInTotal: pa.includeInTotal !== false,
           autoCreated: !!pa.archived && !pa.fromSheet,
-          bankId: brand ? brand.id : ''
+          bankId: brand ? brand.id : '',
+          kind: brand ? 'bank' : (/\bcash\b/i.test(pa.name || '') ? 'cash' : undefined)
         };
+        if (!acc.kind) delete acc.kind;
         state.accounts.push(acc); accByName[keyOf(pa.name)] = acc; added.accounts++;
       } else if (!hadTransactions && pa.opening) {
         /* Fresh state with a seed account (e.g. Cash 0): adopt file opening
@@ -697,7 +699,8 @@
       if (a.archived === undefined) a.archived = false;
       if (a.includeInTotal === undefined) a.includeInTotal = true;
       if (a.opening === undefined) a.opening = 0;
-      if (!a.bankId && a.kind !== 'person') {
+      if (['bank', 'cash', 'person'].indexOf(a.kind) === -1) delete a.kind;
+      if (!a.bankId && a.kind !== 'person' && a.kind !== 'cash') {
         var brand = matchBank(a.name);
         a.bankId = brand ? brand.id : '';
       }
@@ -796,19 +799,42 @@
     for (var i = 0; i < BANKS.length; i++) if (BANKS[i].id === id) return BANKS[i];
     return null;
   }
-  /* 'bank' | 'cash' | 'person' for an account, honouring a stored bankId. */
+  /* 'bank' | 'cash' | 'person' for an account. A stored kind (set via
+     Add a Person / Add a Bank, or corrected in Edit Account) ALWAYS wins
+     over inference. Without one: bankId / matched bank-wallet / bank or
+     wallet keyword = own bank account, cash keyword = own cash, anything
+     else (imported person names, custom names) = person until he marks
+     it Own Account in Edit Account. */
   function accountKind(account) {
     if (!account) return 'person';
+    if (account.kind === 'person' || account.kind === 'cash' || account.kind === 'bank') return account.kind;
     if (account.bankId && bankById(account.bankId)) return 'bank';
-    if (account.kind === 'person') return 'person';
     if (matchBank(account.name)) return 'bank';
+    if (/\b(bank|wallet)\b/i.test(account.name || '')) return 'bank';
     if (/\bcash\b/i.test(account.name || '')) return 'cash';
     return 'person';
   }
+  function isOwnAccount(account) {
+    var k = accountKind(account);
+    return k === 'bank' || k === 'cash';
+  }
+  /* Accounts for a picker. mode 'own': only his bank/cash accounts
+     (Expense/Income — people never appear). mode 'all': every active
+     account including people (Transfer From/To). Archived accounts are
+     excluded, except keepId: the account of the transaction being edited
+     stays selectable even if it is a person/archived, so an old entry is
+     never silently changed. */
+  function pickerAccounts(state, mode, keepId) {
+    return ((state && state.accounts) || []).filter(function (a) {
+      if (keepId && a.id === keepId) return true;
+      if (a.archived) return false;
+      return mode !== 'own' || isOwnAccount(a);
+    });
+  }
   function accountBank(account) {
     if (!account) return null;
+    if (account.kind === 'person' || account.kind === 'cash') return null;
     if (account.bankId) { var b = bankById(account.bankId); if (b) return b; }
-    if (account.kind === 'person') return null;
     return matchBank(account.name);
   }
 
@@ -854,6 +880,7 @@
     evalAmountExpression: evalAmountExpression,
     BANKS: BANKS, TAB_ORDER: TAB_ORDER, matchBank: matchBank, bankById: bankById,
     accountKind: accountKind, accountBank: accountBank,
+    isOwnAccount: isOwnAccount, pickerAccounts: pickerAccounts,
     sortRecent: sortRecent, nextSeq: nextSeq, backupDue: backupDue,
     parseHysabWorkbook: parseHysabWorkbook, dedupeKey: dedupeKey,
     accountBalance: accountBalance, accountBalances: accountBalances,

@@ -674,13 +674,26 @@
       }).join('') || '<p class="muted">Is type ki koi category nahi hai.</p>';
     }
     /* Privacy: account pickers show name + bank badge label ONLY.
-       No balance / given-taken amounts in any selection list. */
-    function accOptions(sel) {
-      return state.accounts.filter(function (a) { return !a.archived || a.id === sel; }).map(function (a) {
+       No balance / given-taken amounts in any selection list.
+       Expense/Income: ONLY his own bank/cash accounts — people appear
+       only in Transfer From/To. Editing an old entry keeps its original
+       account selectable (keepId) even if it is a person. */
+    function accOptions(sel, mode, keepId) {
+      var list = C.pickerAccounts(state, mode, keepId);
+      if (!list.length) {
+        return '<option value="">' + (mode === 'own'
+          ? 'Pehle apna bank ya cash account banayein' : 'Koi account nahi hai') + '</option>';
+      }
+      return list.map(function (a) {
         var bank = C.accountBank(a);
         return '<option value="' + a.id + '"' + (sel === a.id ? ' selected' : '') + '>' +
           (bank ? '[' + esc(bank.short) + '] ' : '') + esc(a.name) + '</option>';
       }).join('');
+    }
+    function defaultAccId(mode, excludeId) {
+      var list = C.pickerAccounts(state, mode, '');
+      var pick = list.filter(function (a) { return a.id !== excludeId; })[0] || list[0];
+      return pick ? pick.id : '';
     }
     var isLeg = !!(t && t.type === 'transfer' && t.direction);
     el.innerHTML = '<div class="card"><h2>' + (t ? 'Edit Transaction' : 'Add Transaction') + '</h2>' +
@@ -698,8 +711,8 @@
           ('÷×−+='.indexOf(k) !== -1 ? ' class="calc-op"' : '') + '>' + k + '</button>';
       }).join('') + '</div></div>' +
       '<div id="catWrap"><label>Category</label><div id="txCategoryChips" class="cat-chips"></div></div>' +
-      '<label id="accLabel">Account</label><select id="txAccount">' + accOptions(t ? t.accountId : (state.accounts.filter(function (a) { return !a.archived; })[0] || state.accounts[0] || {}).id) + '</select>' +
-      '<div id="toWrap" class="hidden"><label>To Account</label><select id="txToAccount">' + accOptions(t ? t.toAccountId : (state.accounts.filter(function (a) { return !a.archived; })[1] || {}).id) + '</select></div>' +
+      '<label id="accLabel">Account</label><select id="txAccount"></select>' +
+      '<div id="toWrap" class="hidden"><label>To Account</label><select id="txToAccount"></select></div>' +
       (isLeg ? '<p class="muted">Ye purani application ki transfer entry hai (' + (t.direction === 'in' ? 'is account mein aayi thi' : 'is account se gayi thi') + '). Amount ya date badal sakte hain, direction waisa hi rahega.</p>' : '') +
       '<label>Description</label><input id="txDesc" placeholder="Maslan: Petrol, Ghar ka rashan" value="' + esc(t ? t.description : '') + '">' +
       '<label>Tags (Optional)</label><input id="txTags" placeholder="Maslan: clinic, ghar" value="' + esc(t ? t.tags : '') + '">' +
@@ -714,11 +727,31 @@
       (t ? '<button class="btn danger big" type="button" id="txDelete">Delete Transaction</button>' : '') +
       '</form></div>';
 
+    function refillAccounts() {
+      var accSel = $('txAccount'), toSel = $('txToAccount');
+      var curAcc = accSel.value || (t ? t.accountId : '');
+      var curTo = toSel.value || (t ? t.toAccountId : '');
+      if (type === 'transfer' && !isLeg) {
+        /* Transfer: people included on both sides. */
+        accSel.innerHTML = accOptions(curAcc, 'all', t ? t.accountId : '');
+        if (!accSel.value) { accSel.innerHTML = accOptions(defaultAccId('own', ''), 'all', t ? t.accountId : ''); }
+        toSel.innerHTML = accOptions(curTo, 'all', t ? t.toAccountId : '');
+        if (!toSel.value || toSel.value === accSel.value) {
+          toSel.innerHTML = accOptions(defaultAccId('all', accSel.value), 'all', t ? t.toAccountId : '');
+        }
+      } else {
+        /* Expense/Income (and old transfer legs): own bank/cash only,
+           plus the edited entry's original account if it is a person. */
+        accSel.innerHTML = accOptions(curAcc, 'own', t ? t.accountId : '');
+        if (!accSel.value) accSel.innerHTML = accOptions(defaultAccId('own', ''), 'own', t ? t.accountId : '');
+      }
+    }
     function syncType() {
       el.querySelectorAll('[data-type]').forEach(function (b) { b.className = b.dataset.type === type ? 'sel-' + type : ''; });
       $('catWrap').classList.toggle('hidden', type === 'transfer');
       $('toWrap').classList.toggle('hidden', type !== 'transfer' || isLeg);
       $('accLabel').textContent = type === 'transfer' && !isLeg ? 'From Account' : 'Account';
+      refillAccounts();
       if (type !== 'transfer') {
         $('txCategoryChips').innerHTML = catChips(type);
         $('txCategoryChips').querySelectorAll('[data-cat-id]').forEach(function (chip) {
@@ -779,6 +812,8 @@
       e.preventDefault();
       var amount = C.evalAmountExpression($('txAmount').value);
       if (amount === null || amount <= 0) { toast('Amount theek likhein.'); return; }
+      if (!$('txAccount').value) { toast('Pehle apna bank ya cash account banayein, phir entry karein.'); return; }
+      if (type === 'transfer' && !isLeg && !$('txToAccount').value) { toast('To Account select karein.'); return; }
       if (type === 'transfer' && !isLeg && $('txAccount').value === $('txToAccount').value) { toast('From aur To account alag hone chahiye.'); return; }
       var chosenDate = dateMode === 'current' ? todayISO() : $('txDate').value;
       if (!chosenDate) { toast('Date select karein.'); return; }
@@ -908,6 +943,12 @@
         (bank ? 'Account Name (Branch Ya Number Bhi Likh Sakte Hain)' : 'Person Name') + '</label>' +
       '<input id="mAccName" placeholder="' + (bank ? 'Maslan: ' + esc(bank.name) + ' — Main Branch' : 'Maslan: Ahmed Bhai') +
         '" value="' + esc(a ? a.name : (bank ? bank.name : '')) + '">' +
+      '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Account Type</label>' +
+      '<select id="mAccKind">' +
+      '<option value="own"' + (!isPerson ? ' selected' : '') + '>Own Account (Mera Bank / Cash)</option>' +
+      '<option value="person"' + (isPerson ? ' selected' : '') + '>Person (Kisi Shakhs Ke Saath Hisab)</option>' +
+      '</select>' +
+      '<p class="muted">Own Account expense/income mein aayega. Person sirf Transfer mein aayega.</p>' +
       '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Opening Balance (Rs.)</label>' +
       '<input id="mAccOpening" type="number" inputmode="decimal" step="any" value="' + (a ? a.opening || 0 : 0) + '">' +
       '<label class="check-row"><input type="checkbox" id="mAccInclude"' + (!a || a.includeInTotal !== false ? ' checked' : '') + '> Include in What You Have (kul total mein shamil karein)</label>' +
@@ -922,13 +963,26 @@
       var opening = parseFloat($('mAccOpening').value) || 0;
       var include = $('mAccInclude').checked;
       var archived = $('mAccArchived').checked;
+      var wantPerson = $('mAccKind').value === 'person';
       if (a) {
         a.name = name; a.opening = opening; a.includeInTotal = include; a.archived = archived;
-        if (!a.bankId && !isPerson) { var m = C.matchBank(name); if (m) a.bankId = m.id; }
-      } else {
+        if (wantPerson) {
+          a.kind = 'person'; a.bankId = '';
+        } else {
+          var m = bank || (a.bankId ? C.bankById(a.bankId) : null) || C.matchBank(name);
+          if (m) { a.bankId = m.id; a.kind = 'bank'; }
+          else { a.bankId = ''; a.kind = 'cash'; }
+        }
+      } else if (wantPerson) {
         state.accounts.push({
           id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived,
-          bankId: bank ? bank.id : '', kind: bank ? 'bank' : 'person'
+          bankId: '', kind: 'person'
+        });
+      } else {
+        var m2 = bank || C.matchBank(name);
+        state.accounts.push({
+          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived,
+          bankId: m2 ? m2.id : '', kind: m2 ? 'bank' : 'cash'
         });
       }
       save(); closeModal(); render(); toast('Account save ho gaya.');
