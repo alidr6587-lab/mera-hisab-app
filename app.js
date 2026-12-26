@@ -586,9 +586,15 @@
     var catOpts = state.categories.map(function (c) {
       return '<option value="' + c.id + '"' + (filters.categoryId === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     }).join('');
-    var accOpts = state.accounts.map(function (a) {
-      return '<option value="' + a.id + '"' + (filters.accountId === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>';
-    }).join('');
+    /* Account filter as tiles in rows (no long list, no amounts). */
+    var accTiles = '<button type="button" class="acc-tile' + (!filters.accountId ? ' sel' : '') +
+      '" data-f-acc="" aria-pressed="' + (!filters.accountId) + '"><span class="an">All Accounts</span></button>' +
+      state.accounts.map(function (a) {
+        var on = filters.accountId === a.id;
+        return '<button type="button" class="acc-tile' + (on ? ' sel' : '') +
+          '" data-f-acc="' + a.id + '" aria-pressed="' + on + '">' +
+          bankBadgeHTML(a) + '<span class="an">' + esc(a.name) + '</span></button>';
+      }).join('');
 
     var catNames = {}, accNames = {};
     state.categories.forEach(function (c) { catNames[c.id] = c.name; });
@@ -613,8 +619,8 @@
       '<div class="card"><div class="sort-line"><span><b>Sort: Date (Descending)</b></span>' +
       '<button class="btn small" id="histAllBtn">' + (historyAllMonths ? monthShort(mk) + ' Sirf' : 'All Months') + '</button></div>' +
       '<input class="search" id="fQ" style="margin-top:12px" placeholder="Search karein — maslan petrol, salary" value="' + esc(filters.q) + '">' +
-      '<div class="filters"><select id="fCat"><option value="">All Categories</option>' + catOpts + '</select>' +
-      '<select id="fAcc"><option value="">All Accounts</option>' + accOpts + '</select></div>' +
+      '<div class="filters"><select id="fCat"><option value="">All Categories</option>' + catOpts + '</select></div>' +
+      '<div class="acc-tiles filter-tiles" id="fAccTiles">' + accTiles + '</div>' +
       '<div class="row"><h2 style="margin:0">Transactions</h2>' +
       '<b style="color:' + (net < 0 ? 'var(--red)' : 'var(--green2)') + '">' + pkrSigned(net) + '</b></div>' +
       '<div class="muted">' + (historyAllMonths ? 'All Months' : 'Monthly') + ': ' + list.length + ' Transaction(s)' +
@@ -640,7 +646,11 @@
       searchTimer = setTimeout(renderHistoryKeepFocus, 180);
     });
     $('fCat').addEventListener('change', function (e) { filters.categoryId = e.target.value; historyLimit = 100; renderHistory(); });
-    $('fAcc').addEventListener('change', function (e) { filters.accountId = e.target.value; historyLimit = 100; renderHistory(); });
+    el.querySelectorAll('[data-f-acc]').forEach(function (tile) {
+      tile.addEventListener('click', function () {
+        filters.accountId = tile.dataset.fAcc; historyLimit = 100; renderHistory();
+      });
+    });
     var clearBtn = $('fClear');
     if (clearBtn) clearBtn.addEventListener('click', function () {
       filters = { q: '', categoryId: '', accountId: '' }; historyLimit = 100; renderHistory();
@@ -678,17 +688,25 @@
        Expense/Income: ONLY his own bank/cash accounts — people appear
        only in Transfer From/To. Editing an old entry keeps its original
        account selectable (keepId) even if it is a person. */
-    function accOptions(sel, mode, keepId) {
+    /* Account tiles in wrapping rows (left-to-right), like category chips —
+       never a long list. Tile = bank logo badge / person / cash icon + name. */
+    var selectedAccountId = t ? t.accountId : '';
+    var selectedToAccountId = t ? t.toAccountId || '' : '';
+    function accTiles(sel, mode, keepId, attr) {
       var list = C.pickerAccounts(state, mode, keepId);
       if (!list.length) {
-        return '<option value="">' + (mode === 'own'
-          ? 'Pehle apna bank ya cash account banayein' : 'Koi account nahi hai') + '</option>';
+        return '<p class="muted">' + (mode === 'own'
+          ? 'Pehle apna bank ya cash account banayein.' : 'Koi account nahi hai.') + '</p>';
       }
       return list.map(function (a) {
-        var bank = C.accountBank(a);
-        return '<option value="' + a.id + '"' + (sel === a.id ? ' selected' : '') + '>' +
-          (bank ? '[' + esc(bank.short) + '] ' : '') + esc(a.name) + '</option>';
+        var on = sel === a.id;
+        return '<button type="button" class="acc-tile' + (on ? ' sel' : '') +
+          '" ' + attr + '="' + a.id + '" aria-pressed="' + on + '">' +
+          bankBadgeHTML(a) + '<span class="an">' + esc(a.name) + '</span></button>';
       }).join('');
+    }
+    function inPicker(id, mode, keepId) {
+      return C.pickerAccounts(state, mode, keepId).some(function (a) { return a.id === id; });
     }
     function defaultAccId(mode, excludeId) {
       var list = C.pickerAccounts(state, mode, '');
@@ -711,8 +729,8 @@
           ('÷×−+='.indexOf(k) !== -1 ? ' class="calc-op"' : '') + '>' + k + '</button>';
       }).join('') + '</div></div>' +
       '<div id="catWrap"><label>Category</label><div id="txCategoryChips" class="cat-chips"></div></div>' +
-      '<label id="accLabel">Account</label><select id="txAccount"></select>' +
-      '<div id="toWrap" class="hidden"><label>To Account</label><select id="txToAccount"></select></div>' +
+      '<label id="accLabel">Account</label><div id="txAccountTiles" class="acc-tiles"></div>' +
+      '<div id="toWrap" class="hidden"><label>To Account</label><div id="txToAccountTiles" class="acc-tiles"></div></div>' +
       (isLeg ? '<p class="muted">Ye purani application ki transfer entry hai (' + (t.direction === 'in' ? 'is account mein aayi thi' : 'is account se gayi thi') + '). Amount ya date badal sakte hain, direction waisa hi rahega.</p>' : '') +
       '<label>Description</label><input id="txDesc" placeholder="Maslan: Petrol, Ghar ka rashan" value="' + esc(t ? t.description : '') + '">' +
       '<label>Tags (Optional)</label><input id="txTags" placeholder="Maslan: clinic, ghar" value="' + esc(t ? t.tags : '') + '">' +
@@ -728,23 +746,50 @@
       '</form></div>';
 
     function refillAccounts() {
-      var accSel = $('txAccount'), toSel = $('txToAccount');
-      var curAcc = accSel.value || (t ? t.accountId : '');
-      var curTo = toSel.value || (t ? t.toAccountId : '');
       if (type === 'transfer' && !isLeg) {
-        /* Transfer: people included on both sides. */
-        accSel.innerHTML = accOptions(curAcc, 'all', t ? t.accountId : '');
-        if (!accSel.value) { accSel.innerHTML = accOptions(defaultAccId('own', ''), 'all', t ? t.accountId : ''); }
-        toSel.innerHTML = accOptions(curTo, 'all', t ? t.toAccountId : '');
-        if (!toSel.value || toSel.value === accSel.value) {
-          toSel.innerHTML = accOptions(defaultAccId('all', accSel.value), 'all', t ? t.toAccountId : '');
+        /* Transfer: people included on both sides, From/To independent. */
+        if (!inPicker(selectedAccountId, 'all', t ? t.accountId : '')) {
+          selectedAccountId = defaultAccId('own', '') || defaultAccId('all', '');
         }
+        if (!inPicker(selectedToAccountId, 'all', t ? t.toAccountId : '') ||
+            selectedToAccountId === selectedAccountId) {
+          selectedToAccountId = defaultAccId('all', selectedAccountId);
+        }
+        $('txAccountTiles').innerHTML =
+          accTiles(selectedAccountId, 'all', t ? t.accountId : '', 'data-acc-id');
+        $('txToAccountTiles').innerHTML =
+          accTiles(selectedToAccountId, 'all', t ? t.toAccountId : '', 'data-to-acc-id');
       } else {
         /* Expense/Income (and old transfer legs): own bank/cash only,
            plus the edited entry's original account if it is a person. */
-        accSel.innerHTML = accOptions(curAcc, 'own', t ? t.accountId : '');
-        if (!accSel.value) accSel.innerHTML = accOptions(defaultAccId('own', ''), 'own', t ? t.accountId : '');
+        if (!inPicker(selectedAccountId, 'own', t ? t.accountId : '')) {
+          selectedAccountId = (t && inPicker(t.accountId, 'own', t.accountId))
+            ? t.accountId : defaultAccId('own', '');
+        }
+        $('txAccountTiles').innerHTML =
+          accTiles(selectedAccountId, 'own', t ? t.accountId : '', 'data-acc-id');
       }
+      bindAccTiles();
+    }
+    function bindAccTiles() {
+      el.querySelectorAll('[data-acc-id]').forEach(function (tile) {
+        tile.addEventListener('click', function () {
+          selectedAccountId = tile.dataset.accId;
+          el.querySelectorAll('[data-acc-id]').forEach(function (x) {
+            var on = x.dataset.accId === selectedAccountId;
+            x.classList.toggle('sel', on); x.setAttribute('aria-pressed', on);
+          });
+        });
+      });
+      el.querySelectorAll('[data-to-acc-id]').forEach(function (tile) {
+        tile.addEventListener('click', function () {
+          selectedToAccountId = tile.dataset.toAccId;
+          el.querySelectorAll('[data-to-acc-id]').forEach(function (x) {
+            var on = x.dataset.toAccId === selectedToAccountId;
+            x.classList.toggle('sel', on); x.setAttribute('aria-pressed', on);
+          });
+        });
+      });
     }
     function syncType() {
       el.querySelectorAll('[data-type]').forEach(function (b) { b.className = b.dataset.type === type ? 'sel-' + type : ''; });
@@ -812,16 +857,16 @@
       e.preventDefault();
       var amount = C.evalAmountExpression($('txAmount').value);
       if (amount === null || amount <= 0) { toast('Amount theek likhein.'); return; }
-      if (!$('txAccount').value) { toast('Pehle apna bank ya cash account banayein, phir entry karein.'); return; }
-      if (type === 'transfer' && !isLeg && !$('txToAccount').value) { toast('To Account select karein.'); return; }
-      if (type === 'transfer' && !isLeg && $('txAccount').value === $('txToAccount').value) { toast('From aur To account alag hone chahiye.'); return; }
+      if (!selectedAccountId) { toast('Pehle apna bank ya cash account banayein, phir entry karein.'); return; }
+      if (type === 'transfer' && !isLeg && !selectedToAccountId) { toast('To Account select karein.'); return; }
+      if (type === 'transfer' && !isLeg && selectedAccountId === selectedToAccountId) { toast('From aur To account alag hone chahiye.'); return; }
       var chosenDate = dateMode === 'current' ? todayISO() : $('txDate').value;
       if (!chosenDate) { toast('Date select karein.'); return; }
       var data = {
         type: type, amount: amount, date: chosenDate,
         categoryId: type === 'transfer' ? (t ? t.categoryId || '' : '') : selectedCategoryId,
-        accountId: $('txAccount').value,
-        toAccountId: type === 'transfer' && !isLeg ? $('txToAccount').value : '',
+        accountId: selectedAccountId,
+        toAccountId: type === 'transfer' && !isLeg ? selectedToAccountId : '',
         direction: type === 'transfer' && isLeg ? t.direction : '',
         description: $('txDesc').value.trim(), tags: $('txTags').value.trim(),
         events: t ? t.events || '' : '', place: $('txPlace').value.trim()
@@ -907,15 +952,15 @@
       });
       if (!items.length) return '<p class="muted" style="padding:14px">Koi bank nahi mila. Naam dobara likh kar dekhein.</p>';
       return items.map(function (b) {
-        return '<button class="bank-item" data-bank="' + b.id + '">' +
-          '<span class="bank-badge big" style="background:' + b.color + '">' + esc(b.short) + '</span>' +
-          '<span class="bn">' + esc(b.name) + '</span><span class="bk">' + esc(b.kind) + '</span></button>';
+        return '<button type="button" class="acc-tile bank-tile" data-bank="' + b.id + '">' +
+          '<span class="bank-badge" style="background:' + b.color + '">' + esc(b.short) + '</span>' +
+          '<span class="an">' + esc(b.name) + '</span></button>';
       }).join('');
     }
     openModal('<h2>Add a Bank</h2>' +
       '<p class="muted">Apna bank ya wallet select karein. Account par usi ka logo badge lagega.</p>' +
       '<input id="bankSearch" placeholder="Bank search karein — maslan JazzCash, Meezan, HBL">' +
-      '<div class="bank-list" id="bankList">' + listHTML('') + '</div>' +
+      '<div class="acc-tiles bank-tiles" id="bankList">' + listHTML('') + '</div>' +
       '<button class="btn big" id="mBack">Back</button>');
     function bind() {
       $('bankList').querySelectorAll('[data-bank]').forEach(function (b) {
