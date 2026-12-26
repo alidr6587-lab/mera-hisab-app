@@ -1,5 +1,5 @@
 /* Mera Hisab service worker — offline app shell only. Financial data is never cached here. */
-var CACHE = 'mera-hisab-shell-v4';
+var CACHE = 'mera-hisab-shell-v5';
 var ASSETS = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {

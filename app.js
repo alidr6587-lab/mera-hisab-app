@@ -659,17 +659,27 @@
     var el = $('view-add');
     var t = editingTxId ? state.transactions.filter(function (x) { return x.id === editingTxId; })[0] : null;
     var type = t ? t.type : 'expense';
-    function catOptions(kind, sel) {
-      return state.categories.filter(function (c) { return c.kind === kind; }).map(function (c) {
-        return '<option value="' + c.id + '"' + (sel === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
-      }).join('');
+    /* Category chips in wrapping rows (left-to-right), not a long list. */
+    var selectedCategoryId = t && t.type !== 'transfer' ? t.categoryId : '';
+    function catChips(kind) {
+      var cats = state.categories.filter(function (c) { return c.kind === kind; });
+      if (!cats.some(function (c) { return c.id === selectedCategoryId; })) {
+        selectedCategoryId = cats.length ? cats[0].id : '';
+      }
+      return cats.map(function (c, i) {
+        return '<button type="button" class="cat-chip' + (selectedCategoryId === c.id ? ' sel' : '') +
+          '" data-cat-id="' + c.id + '" aria-pressed="' + (selectedCategoryId === c.id) + '">' +
+          '<span class="dot" style="background:' + DONUT_COLORS[i % DONUT_COLORS.length] + '"></span>' +
+          '<span class="ci">' + catIcon(c.name) + '</span><span class="cn">' + esc(c.name) + '</span></button>';
+      }).join('') || '<p class="muted">Is type ki koi category nahi hai.</p>';
     }
-    var balances = C.accountBalances(state);
+    /* Privacy: account pickers show name + bank badge label ONLY.
+       No balance / given-taken amounts in any selection list. */
     function accOptions(sel) {
       return state.accounts.filter(function (a) { return !a.archived || a.id === sel; }).map(function (a) {
         var bank = C.accountBank(a);
         return '<option value="' + a.id + '"' + (sel === a.id ? ' selected' : '') + '>' +
-          (bank ? '[' + esc(bank.short) + '] ' : '') + esc(a.name) + ' (' + money(balances[a.id] || 0) + ')</option>';
+          (bank ? '[' + esc(bank.short) + '] ' : '') + esc(a.name) + '</option>';
       }).join('');
     }
     var isLeg = !!(t && t.type === 'transfer' && t.direction);
@@ -678,8 +688,16 @@
       ['expense', 'income', 'transfer'].map(function (x) {
         return '<button type="button" data-type="' + x + '" class="' + (type === x ? 'sel-' + x : '') + '">' + x.charAt(0).toUpperCase() + x.slice(1) + '</button>';
       }).join('') + '</div>' +
-      '<label>Amount (Rs.)</label><input id="txAmount" type="number" inputmode="decimal" min="0" step="any" required placeholder="0" value="' + (t ? t.amount : '') + '">' +
-      '<div id="catWrap"><label>Category</label><select id="txCategory"></select></div>' +
+      '<label>Amount (Rs.)</label><div class="amount-row">' +
+      '<input id="txAmount" type="text" inputmode="decimal" required placeholder="0" value="' + (t ? t.amount : '') + '">' +
+      '<button type="button" id="calcToggle" class="calc-toggle" aria-label="Calculator">🧮</button></div>' +
+      '<div id="calcPanel" class="calc-panel hidden">' +
+      '<div id="calcExpr" class="calc-expr">0</div><div class="calc-keys">' +
+      ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '⌫', '+', 'C', '(', ')', '='].map(function (k) {
+        return '<button type="button" data-calc="' + k + '"' +
+          ('÷×−+='.indexOf(k) !== -1 ? ' class="calc-op"' : '') + '>' + k + '</button>';
+      }).join('') + '</div></div>' +
+      '<div id="catWrap"><label>Category</label><div id="txCategoryChips" class="cat-chips"></div></div>' +
       '<label id="accLabel">Account</label><select id="txAccount">' + accOptions(t ? t.accountId : (state.accounts.filter(function (a) { return !a.archived; })[0] || state.accounts[0] || {}).id) + '</select>' +
       '<div id="toWrap" class="hidden"><label>To Account</label><select id="txToAccount">' + accOptions(t ? t.toAccountId : (state.accounts.filter(function (a) { return !a.archived; })[1] || {}).id) + '</select></div>' +
       (isLeg ? '<p class="muted">Ye purani application ki transfer entry hai (' + (t.direction === 'in' ? 'is account mein aayi thi' : 'is account se gayi thi') + '). Amount ya date badal sakte hain, direction waisa hi rahega.</p>' : '') +
@@ -701,12 +719,50 @@
       $('catWrap').classList.toggle('hidden', type === 'transfer');
       $('toWrap').classList.toggle('hidden', type !== 'transfer' || isLeg);
       $('accLabel').textContent = type === 'transfer' && !isLeg ? 'From Account' : 'Account';
-      if (type !== 'transfer') $('txCategory').innerHTML = catOptions(type, t && t.type === type ? t.categoryId : '');
+      if (type !== 'transfer') {
+        $('txCategoryChips').innerHTML = catChips(type);
+        $('txCategoryChips').querySelectorAll('[data-cat-id]').forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            selectedCategoryId = chip.dataset.catId;
+            $('txCategoryChips').querySelectorAll('[data-cat-id]').forEach(function (x) {
+              var on = x.dataset.catId === selectedCategoryId;
+              x.classList.toggle('sel', on);
+              x.setAttribute('aria-pressed', on);
+            });
+          });
+        });
+      }
     }
     el.querySelectorAll('[data-type]').forEach(function (b) {
       b.addEventListener('click', function () { type = b.dataset.type; syncType(); });
     });
     syncType();
+    /* Small calculator for plus/minus etc. while entering the amount. */
+    var calcText = '';
+    $('calcToggle').addEventListener('click', function () {
+      var panel = $('calcPanel');
+      panel.classList.toggle('hidden');
+      if (!panel.classList.contains('hidden') && !calcText) {
+        var cur = $('txAmount').value.trim();
+        calcText = /^[0-9.]+$/.test(cur) ? cur : '';
+        $('calcExpr').textContent = calcText || '0';
+      }
+    });
+    el.querySelectorAll('[data-calc]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.dataset.calc;
+        if (k === 'C') calcText = '';
+        else if (k === '⌫') calcText = calcText.slice(0, -1);
+        else if (k === '=') {
+          var v = C.evalAmountExpression(calcText);
+          if (v === null) { toast('Hisab theek likhein, maslan 5000+250'); return; }
+          $('txAmount').value = v;
+          calcText = String(v);
+          $('calcPanel').classList.add('hidden');
+        } else calcText += k;
+        $('calcExpr').textContent = calcText || '0';
+      });
+    });
     var dateMode = t ? 'custom' : 'current';
     el.querySelectorAll('[data-date-mode]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -721,14 +777,14 @@
 
     $('txForm').addEventListener('submit', function (e) {
       e.preventDefault();
-      var amount = parseFloat($('txAmount').value);
-      if (!amount || amount <= 0) { toast('Amount theek likhein.'); return; }
+      var amount = C.evalAmountExpression($('txAmount').value);
+      if (amount === null || amount <= 0) { toast('Amount theek likhein.'); return; }
       if (type === 'transfer' && !isLeg && $('txAccount').value === $('txToAccount').value) { toast('From aur To account alag hone chahiye.'); return; }
       var chosenDate = dateMode === 'current' ? todayISO() : $('txDate').value;
       if (!chosenDate) { toast('Date select karein.'); return; }
       var data = {
         type: type, amount: amount, date: chosenDate,
-        categoryId: type === 'transfer' ? (t ? t.categoryId || '' : '') : $('txCategory').value,
+        categoryId: type === 'transfer' ? (t ? t.categoryId || '' : '') : selectedCategoryId,
         accountId: $('txAccount').value,
         toAccountId: type === 'transfer' && !isLeg ? $('txToAccount').value : '',
         direction: type === 'transfer' && isLeg ? t.direction : '',

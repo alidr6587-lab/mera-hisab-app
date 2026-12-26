@@ -20,6 +20,59 @@
   }
   function isBlank(v) { return v === null || v === undefined || v === ''; }
 
+  /* Tiny safe calculator parser for amount entry: digits, decimals,
+     + - * / (also × ÷ −), parentheses, unary minus. NO eval.
+     Returns a number rounded to 2 decimals, or null if invalid. */
+  function evalAmountExpression(expr) {
+    if (expr === null || expr === undefined) return null;
+    var s = String(expr).replace(/,/g, '').replace(/×/g, '*').replace(/÷/g, '/')
+      .replace(/[−–]/g, '-').replace(/\s+/g, '');
+    if (!s) return null;
+    var pos = 0;
+    function peek() { return s.charAt(pos); }
+    function parseExpr() {
+      var v = parseTerm();
+      if (v === null) return null;
+      while (peek() === '+' || peek() === '-') {
+        var op = s.charAt(pos++);
+        var rhs = parseTerm();
+        if (rhs === null) return null;
+        v = op === '+' ? v + rhs : v - rhs;
+      }
+      return v;
+    }
+    function parseTerm() {
+      var v = parseFactor();
+      if (v === null) return null;
+      while (peek() === '*' || peek() === '/') {
+        var op = s.charAt(pos++);
+        var rhs = parseFactor();
+        if (rhs === null) return null;
+        if (op === '/' && rhs === 0) return null;
+        v = op === '*' ? v * rhs : v / rhs;
+      }
+      return v;
+    }
+    function parseFactor() {
+      if (peek() === '-') { pos++; var n = parseFactor(); return n === null ? null : -n; }
+      if (peek() === '+') { pos++; return parseFactor(); }
+      if (peek() === '(') {
+        pos++;
+        var v = parseExpr();
+        if (v === null || peek() !== ')') return null;
+        pos++;
+        return v;
+      }
+      var m = s.slice(pos).match(/^(?:\d+(?:\.\d*)?|\.\d+)/);
+      if (!m) return null;
+      pos += m[0].length;
+      return parseFloat(m[0]);
+    }
+    var result = parseExpr();
+    if (result === null || pos !== s.length || !isFinite(result)) return null;
+    return Math.round(result * 100) / 100;
+  }
+
   /* Dates: accepts d/m/y, d-m-y, d.m.y, y-m-d, Excel serial, Date, "23 Dec 2026" */
   function parseDate(v) {
     if (isBlank(v)) return null;
@@ -798,6 +851,7 @@
 
   var api = {
     APP_NAME: APP_NAME, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
+    evalAmountExpression: evalAmountExpression,
     BANKS: BANKS, TAB_ORDER: TAB_ORDER, matchBank: matchBank, bankById: bankById,
     accountKind: accountKind, accountBank: accountBank,
     sortRecent: sortRecent, nextSeq: nextSeq, backupDue: backupDue,
