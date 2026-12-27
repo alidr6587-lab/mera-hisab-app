@@ -690,7 +690,6 @@
       return cats.map(function (c, i) {
         return '<button type="button" class="cat-chip' + (selectedCategoryId === c.id ? ' sel' : '') +
           '" data-cat-id="' + c.id + '" aria-pressed="' + (selectedCategoryId === c.id) + '">' +
-          '<span class="dot" style="background:' + DONUT_COLORS[i % DONUT_COLORS.length] + '"></span>' +
           '<span class="ci">' + catIcon(c.name) + '</span><span class="cn">' + esc(c.name) + '</span></button>';
       }).join('') || '<p class="muted">Is type ki koi category nahi hai.</p>';
     }
