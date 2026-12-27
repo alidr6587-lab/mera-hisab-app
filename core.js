@@ -486,11 +486,25 @@
     var bal = accountBalances(state);
     return bal[accountId] || 0;
   }
+  /* Hidden = band/archived (purana, import se) ya khud chhupaya hua.
+     Hidden accounts Home, pickers aur What You Have total se bahar
+     rehte hain; history aur balance mehfooz rehta hai. */
+  function isHiddenAccount(account) {
+    return !!(account && (account.archived || account.hidden));
+  }
   function totalBalance(state, balances) {
     var bal = balances || accountBalances(state);
     return state.accounts.reduce(function (s, a) {
-      return a.includeInTotal === false ? s : s + (bal[a.id] || 0);
+      return (a.includeInTotal === false || isHiddenAccount(a)) ? s : s + (bal[a.id] || 0);
     }, 0);
+  }
+  /* Delete sirf tab jab koi transaction na ho; warna hide karein taake
+     history kharab na ho. */
+  function canDeleteAccount(state, accountId) {
+    var n = ((state && state.transactions) || []).filter(function (t) {
+      return t.accountId === accountId || t.toAccountId === accountId;
+    }).length;
+    return { ok: n === 0, txCount: n };
   }
   function monthKey(iso) { return String(iso || '').slice(0, 7); }
   function monthTotals(state, mk) {
@@ -697,6 +711,7 @@
     if (s.settings.lastBackupAt === undefined) s.settings.lastBackupAt = '';
     s.accounts.forEach(function (a) {
       if (a.archived === undefined) a.archived = false;
+      a.hidden = !!a.hidden;
       if (a.includeInTotal === undefined) a.includeInTotal = true;
       if (a.opening === undefined) a.opening = 0;
       if (['bank', 'cash', 'person'].indexOf(a.kind) === -1) delete a.kind;
@@ -720,52 +735,52 @@
      Clean brand-coloured badges with the brand short name. No trademark
      logo image files are copied into this repo. */
   var BANKS = [
-    { id: 'jazzcash', name: 'JazzCash', short: 'JazzCash', color: '#c8102e', kind: 'Wallet', aliases: ['jazzcash', 'jazz cash', 'mobilink'] },
-    { id: 'easypaisa', name: 'EasyPaisa', short: 'EasyPaisa', color: '#4caf50', kind: 'Wallet', aliases: ['easypaisa', 'easy paisa', 'telenor'] },
+    { id: 'jazzcash', logo: true, name: 'JazzCash', short: 'JazzCash', color: '#c8102e', kind: 'Wallet', aliases: ['jazzcash', 'jazz cash', 'mobilink'] },
+    { id: 'easypaisa', logo: true, name: 'EasyPaisa', short: 'EasyPaisa', color: '#4caf50', kind: 'Wallet', aliases: ['easypaisa', 'easy paisa', 'telenor'] },
     { id: 'upaisa', name: 'Upaisa', short: 'Upaisa', color: '#f26522', kind: 'Wallet', aliases: ['upaisa', 'u paisa'] },
-    { id: 'sadapay', name: 'SadaPay', short: 'SadaPay', color: '#00a99d', kind: 'E-Bank', aliases: ['sadapay', 'sada pay'] },
-    { id: 'nayapay', name: 'NayaPay', short: 'NayaPay', color: '#5b2ee5', kind: 'E-Bank', aliases: ['nayapay', 'naya pay'] },
-    { id: 'zindigi', name: 'Zindigi', short: 'Zindigi', color: '#7b1fa2', kind: 'E-Bank', aliases: ['zindigi'] },
-    { id: 'raqami', name: 'Raqami Islamic Digital Bank', short: 'Raqami', color: '#00695c', kind: 'E-Bank', aliases: ['raqami'] },
-    { id: 'mashreq', name: 'Mashreq Bank Pakistan', short: 'Mashreq', color: '#e31837', kind: 'E-Bank', aliases: ['mashreq'] },
+    { id: 'sadapay', logo: true, name: 'SadaPay', short: 'SadaPay', color: '#00a99d', kind: 'E-Bank', aliases: ['sadapay', 'sada pay'] },
+    { id: 'nayapay', logo: true, name: 'NayaPay', short: 'NayaPay', color: '#5b2ee5', kind: 'E-Bank', aliases: ['nayapay', 'naya pay'] },
+    { id: 'zindigi', logo: true, name: 'Zindigi', short: 'Zindigi', color: '#7b1fa2', kind: 'E-Bank', aliases: ['zindigi'] },
+    { id: 'raqami', logo: true, name: 'Raqami Islamic Digital Bank', short: 'Raqami', color: '#00695c', kind: 'E-Bank', aliases: ['raqami'] },
+    { id: 'mashreq', logo: true, name: 'Mashreq Bank Pakistan', short: 'Mashreq', color: '#e31837', kind: 'E-Bank', aliases: ['mashreq'] },
     { id: 'hugobank', name: 'HugoBank', short: 'HugoBank', color: '#111111', kind: 'E-Bank', aliases: ['hugobank', 'hugo bank'] },
     { id: 'raast', name: 'Raast', short: 'Raast', color: '#0b6e4f', kind: 'Wallet', aliases: ['raast'] },
-    { id: 'hbl', name: 'HBL (Habib Bank)', short: 'HBL', color: '#007a63', kind: 'Bank', aliases: ['hbl', 'habib bank limited', 'habib bank ltd'] },
-    { id: 'mcb', name: 'MCB Bank', short: 'MCB', color: '#00539f', kind: 'Bank', aliases: ['mcb bank', 'mcb', 'muslim commercial bank'] },
-    { id: 'ubl', name: 'UBL (United Bank)', short: 'UBL', color: '#004b8d', kind: 'Bank', aliases: ['ubl', 'united bank'] },
+    { id: 'hbl', logo: true, name: 'HBL (Habib Bank)', short: 'HBL', color: '#007a63', kind: 'Bank', aliases: ['hbl', 'habib bank limited', 'habib bank ltd'] },
+    { id: 'mcb', logo: true, name: 'MCB Bank', short: 'MCB', color: '#00539f', kind: 'Bank', aliases: ['mcb bank', 'mcb', 'muslim commercial bank'] },
+    { id: 'ubl', logo: true, name: 'UBL (United Bank)', short: 'UBL', color: '#004b8d', kind: 'Bank', aliases: ['ubl', 'united bank'] },
     { id: 'nbp', name: 'National Bank of Pakistan', short: 'NBP', color: '#006a4e', kind: 'Bank', aliases: ['nbp', 'national bank'] },
-    { id: 'meezan', name: 'Meezan Bank', short: 'Meezan', color: '#7a1f2b', kind: 'Bank', aliases: ['meezan'] },
-    { id: 'bank-al-habib', name: 'Bank AL Habib', short: 'AL Habib', color: '#8a6d1d', kind: 'Bank', aliases: ['bank al habib', 'al habib bank', 'bahl'] },
-    { id: 'bank-alfalah', name: 'Bank Alfalah', short: 'Alfalah', color: '#d22630', kind: 'Bank', aliases: ['alfalah', 'bank alfalah'] },
-    { id: 'allied', name: 'Allied Bank', short: 'Allied', color: '#f26522', kind: 'Bank', aliases: ['allied bank', 'abl'] },
-    { id: 'askari', name: 'Askari Bank', short: 'Askari', color: '#003da5', kind: 'Bank', aliases: ['askari'] },
-    { id: 'faysal', name: 'Faysal Bank', short: 'Faysal', color: '#00594f', kind: 'Bank', aliases: ['faysal'] },
-    { id: 'habib-metro', name: 'Habib Metropolitan Bank', short: 'Habib Metro', color: '#003087', kind: 'Bank', aliases: ['habib metropolitan', 'habib metro', 'hmb'] },
-    { id: 'standard-chartered', name: 'Standard Chartered', short: 'StanChart', color: '#0072aa', kind: 'Bank', aliases: ['standard chartered', 'stanchart', 'scb'] },
-    { id: 'js-bank', name: 'JS Bank', short: 'JS Bank', color: '#003366', kind: 'Bank', aliases: ['js bank', 'jsk', 'jsb', 'jahangir siddiqui'] },
-    { id: 'soneri', name: 'Soneri Bank', short: 'Soneri', color: '#a6192e', kind: 'Bank', aliases: ['soneri'] },
-    { id: 'bop', name: 'Bank of Punjab', short: 'BOP', color: '#00594f', kind: 'Bank', aliases: ['bank of punjab', 'bop'] },
-    { id: 'bok', name: 'Bank of Khyber', short: 'BOK', color: '#006341', kind: 'Bank', aliases: ['bank of khyber', 'bok'] },
-    { id: 'sindh-bank', name: 'Sindh Bank', short: 'Sindh Bank', color: '#7a1f2b', kind: 'Bank', aliases: ['sindh bank'] },
+    { id: 'meezan', logo: true, name: 'Meezan Bank', short: 'Meezan', color: '#7a1f2b', kind: 'Bank', aliases: ['meezan'] },
+    { id: 'bank-al-habib', logo: true, name: 'Bank AL Habib', short: 'AL Habib', color: '#8a6d1d', kind: 'Bank', aliases: ['bank al habib', 'al habib bank', 'bahl'] },
+    { id: 'bank-alfalah', logo: true, name: 'Bank Alfalah', short: 'Alfalah', color: '#d22630', kind: 'Bank', aliases: ['alfalah', 'bank alfalah'] },
+    { id: 'allied', logo: true, name: 'Allied Bank', short: 'Allied', color: '#f26522', kind: 'Bank', aliases: ['allied bank', 'abl'] },
+    { id: 'askari', logo: true, name: 'Askari Bank', short: 'Askari', color: '#003da5', kind: 'Bank', aliases: ['askari'] },
+    { id: 'faysal', logo: true, name: 'Faysal Bank', short: 'Faysal', color: '#00594f', kind: 'Bank', aliases: ['faysal'] },
+    { id: 'habib-metro', logo: true, name: 'Habib Metropolitan Bank', short: 'Habib Metro', color: '#003087', kind: 'Bank', aliases: ['habib metropolitan', 'habib metro', 'hmb'] },
+    { id: 'standard-chartered', logo: true, name: 'Standard Chartered', short: 'StanChart', color: '#0072aa', kind: 'Bank', aliases: ['standard chartered', 'stanchart', 'scb'] },
+    { id: 'js-bank', logo: true, name: 'JS Bank', short: 'JS Bank', color: '#003366', kind: 'Bank', aliases: ['js bank', 'jsk', 'jsb', 'jahangir siddiqui'] },
+    { id: 'soneri', logo: true, name: 'Soneri Bank', short: 'Soneri', color: '#a6192e', kind: 'Bank', aliases: ['soneri'] },
+    { id: 'bop', logo: true, name: 'Bank of Punjab', short: 'BOP', color: '#00594f', kind: 'Bank', aliases: ['bank of punjab', 'bop'] },
+    { id: 'bok', logo: true, name: 'Bank of Khyber', short: 'BOK', color: '#006341', kind: 'Bank', aliases: ['bank of khyber', 'bok'] },
+    { id: 'sindh-bank', logo: true, name: 'Sindh Bank', short: 'Sindh Bank', color: '#7a1f2b', kind: 'Bank', aliases: ['sindh bank'] },
     { id: 'summit', name: 'Summit Bank', short: 'Summit', color: '#002855', kind: 'Bank', aliases: ['summit bank'] },
     { id: 'silkbank', name: 'Silkbank', short: 'Silkbank', color: '#5e2590', kind: 'Bank', aliases: ['silkbank', 'silk bank'] },
     { id: 'samba', name: 'Samba Bank', short: 'Samba', color: '#003087', kind: 'Bank', aliases: ['samba bank', 'samba'] },
-    { id: 'ztbl', name: 'Zarai Taraqiati Bank', short: 'ZTBL', color: '#2e7d32', kind: 'Bank', aliases: ['zarai taraqiati', 'ztbl'] },
-    { id: 'dubai-islamic', name: 'Dubai Islamic Bank', short: 'Dubai Islamic', color: '#006341', kind: 'Bank', aliases: ['dubai islamic', 'dib'] },
-    { id: 'al-baraka', name: 'Al Baraka Bank', short: 'Al Baraka', color: '#a6192e', kind: 'Bank', aliases: ['al baraka', 'albaraka'] },
-    { id: 'bankislami', name: 'BankIslami', short: 'BankIslami', color: '#00594f', kind: 'Bank', aliases: ['bankislami', 'bank islami'] },
-    { id: 'mcb-islamic', name: 'MCB Islamic Bank', short: 'MCB Islamic', color: '#006a4e', kind: 'Bank', aliases: ['mcb islamic'] },
-    { id: 'first-women', name: 'First Women Bank', short: 'FWBL', color: '#c2185b', kind: 'Bank', aliases: ['first women bank', 'fwbl'] },
+    { id: 'ztbl', logo: true, name: 'Zarai Taraqiati Bank', short: 'ZTBL', color: '#2e7d32', kind: 'Bank', aliases: ['zarai taraqiati', 'ztbl'] },
+    { id: 'dubai-islamic', logo: true, name: 'Dubai Islamic Bank', short: 'Dubai Islamic', color: '#006341', kind: 'Bank', aliases: ['dubai islamic', 'dib'] },
+    { id: 'al-baraka', logo: true, name: 'Al Baraka Bank', short: 'Al Baraka', color: '#a6192e', kind: 'Bank', aliases: ['al baraka', 'albaraka'] },
+    { id: 'bankislami', logo: true, name: 'BankIslami', short: 'BankIslami', color: '#00594f', kind: 'Bank', aliases: ['bankislami', 'bank islami'] },
+    { id: 'mcb-islamic', logo: true, name: 'MCB Islamic Bank', short: 'MCB Islamic', color: '#006a4e', kind: 'Bank', aliases: ['mcb islamic'] },
+    { id: 'first-women', logo: true, name: 'First Women Bank', short: 'FWBL', color: '#c2185b', kind: 'Bank', aliases: ['first women bank', 'fwbl'] },
     { id: 'sme-bank', name: 'SME Bank', short: 'SME Bank', color: '#455a64', kind: 'Bank', aliases: ['sme bank'] },
-    { id: 'idbp', name: 'Industrial Development Bank', short: 'IDBP', color: '#37474f', kind: 'Bank', aliases: ['industrial development bank', 'idbp'] },
-    { id: 'khushhali', name: 'Khushhali Microfinance Bank', short: 'Khushhali', color: '#00838f', kind: 'Microfinance', aliases: ['khushhali'] },
+    { id: 'idbp', logo: true, name: 'Industrial Development Bank', short: 'IDBP', color: '#37474f', kind: 'Bank', aliases: ['industrial development bank', 'idbp'] },
+    { id: 'khushhali', logo: true, name: 'Khushhali Microfinance Bank', short: 'Khushhali', color: '#00838f', kind: 'Microfinance', aliases: ['khushhali'] },
     { id: 'finca', name: 'FINCA Microfinance Bank', short: 'FINCA', color: '#d22630', kind: 'Microfinance', aliases: ['finca'] },
     { id: 'u-microfinance', name: 'U Microfinance Bank', short: 'U Bank', color: '#f26522', kind: 'Microfinance', aliases: ['u microfinance', 'u bank'] },
     { id: 'telenor-microfinance', name: 'Telenor Microfinance Bank', short: 'TMB', color: '#0096d6', kind: 'Microfinance', aliases: ['telenor microfinance', 'tmb'] },
-    { id: 'mobilink-microfinance', name: 'Mobilink Microfinance Bank', short: 'MMBL', color: '#c8102e', kind: 'Microfinance', aliases: ['mobilink microfinance', 'mmbl'] },
+    { id: 'mobilink-microfinance', logo: true, name: 'Mobilink Microfinance Bank', short: 'MMBL', color: '#c8102e', kind: 'Microfinance', aliases: ['mobilink microfinance', 'mmbl'] },
     { id: 'nrsp', name: 'NRSP Microfinance Bank', short: 'NRSP', color: '#2e7d32', kind: 'Microfinance', aliases: ['nrsp'] },
     { id: 'advans', name: 'Advans Pakistan Microfinance', short: 'Advans', color: '#6a1b9a', kind: 'Microfinance', aliases: ['advans'] },
-    { id: 'apna', name: 'APNA Microfinance Bank', short: 'APNA', color: '#00838f', kind: 'Microfinance', aliases: ['apna microfinance', 'apna bank'] },
+    { id: 'apna', logo: true, name: 'APNA Microfinance Bank', short: 'APNA', color: '#00838f', kind: 'Microfinance', aliases: ['apna microfinance', 'apna bank'] },
     { id: 'pak-oman', name: 'Pak Oman Microfinance Bank', short: 'Pak Oman', color: '#455a64', kind: 'Microfinance', aliases: ['pak oman'] },
     { id: 'first-microfinance', name: 'First MicroFinanceBank', short: 'FMFB', color: '#00695c', kind: 'Microfinance', aliases: ['first microfinance', 'fmfb'] },
     { id: 'waseela', name: 'Waseela Microfinance Bank', short: 'Waseela', color: '#7b1fa2', kind: 'Microfinance', aliases: ['waseela'] }
@@ -799,6 +814,12 @@
     for (var i = 0; i < BANKS.length; i++) if (BANKS[i].id === id) return BANKS[i];
     return null;
   }
+  /* Original logo file (app/logos/<id>.png) sirf un banks ke liye jin ka
+     logo official website se verify karke rakha gaya hai (logo:true).
+     Baqi par brand-coloured badge fallback rehta hai. */
+  function bankLogo(bank) {
+    return bank && bank.logo ? 'logos/' + bank.id + '.png' : '';
+  }
   /* 'bank' | 'cash' | 'person' for an account. A stored kind (set via
      Add a Person / Add a Bank, or corrected in Edit Account) ALWAYS wins
      over inference. Without one: bankId / matched bank-wallet / bank or
@@ -827,7 +848,7 @@
   function pickerAccounts(state, mode, keepId) {
     return ((state && state.accounts) || []).filter(function (a) {
       if (keepId && a.id === keepId) return true;
-      if (a.archived) return false;
+      if (isHiddenAccount(a)) return false;
       return mode !== 'own' || isOwnAccount(a);
     });
   }
@@ -879,7 +900,8 @@
     APP_NAME: APP_NAME, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
     evalAmountExpression: evalAmountExpression,
     BANKS: BANKS, TAB_ORDER: TAB_ORDER, matchBank: matchBank, bankById: bankById,
-    accountKind: accountKind, accountBank: accountBank,
+    accountKind: accountKind, accountBank: accountBank, bankLogo: bankLogo,
+    isHiddenAccount: isHiddenAccount, canDeleteAccount: canDeleteAccount,
     isOwnAccount: isOwnAccount, pickerAccounts: pickerAccounts,
     sortRecent: sortRecent, nextSeq: nextSeq, backupDue: backupDue,
     parseHysabWorkbook: parseHysabWorkbook, dedupeKey: dedupeKey,

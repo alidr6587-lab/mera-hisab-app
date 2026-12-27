@@ -173,11 +173,20 @@
   }
   /* Brand-coloured logo badge for bank/wallet accounts; person/cash icon
      otherwise. Auto-matches existing account names (JazzCash, JSK, BAHL…). */
+  function bankLogoHTML(bank, big) {
+    var logo = C.bankLogo(bank);
+    if (logo) {
+      return '<span class="bank-logo' + (big ? ' big' : '') + '">' +
+        '<img src="' + logo + '" alt="' + esc(bank.name) + ' logo" ' +
+        'onerror="this.parentNode.classList.add(\'no-logo\');this.remove()">' +
+        '<span class="bank-badge' + (big ? ' big' : '') + '" style="background:' + bank.color + '">' +
+        esc(bank.short) + '</span></span>';
+    }
+    return '<span class="bank-badge' + (big ? ' big' : '') + '" style="background:' + bank.color + '">' + esc(bank.short) + '</span>';
+  }
   function bankBadgeHTML(account, big) {
     var bank = C.accountBank(account);
-    if (bank) {
-      return '<span class="bank-badge' + (big ? ' big' : '') + '" style="background:' + bank.color + '">' + esc(bank.short) + '</span>';
-    }
+    if (bank) return bankLogoHTML(bank, big);
     return '<span style="font-size:' + (big ? '26px' : '20px') + '">' +
       (C.accountKind(account) === 'cash' ? '💵' : '👤') + '</span>';
   }
@@ -206,7 +215,7 @@
   }
   /* Account tiles (3-column grid, top balances first, + add tile) */
   function accountTilesHTML(balances, limit) {
-    var visible = state.accounts.filter(function (a) { return !a.archived; })
+    var visible = state.accounts.filter(function (a) { return !C.isHiddenAccount(a); })
       .slice().sort(function (x, y) { return (balances[y.id] || 0) - (balances[x.id] || 0); });
     var shown = limit ? visible.slice(0, limit) : visible;
     var html = '<div class="acc-grid">';
@@ -340,7 +349,7 @@
     var isEmpty = state.transactions.length === 0;
     var balances = C.accountBalances(state);
     var total = C.totalBalance(state, balances);
-    var archivedAccs = state.accounts.filter(function (a) { return a.archived; });
+    var archivedAccs = state.accounts.filter(function (a) { return C.isHiddenAccount(a); });
 
     var html = '';
     if (state.sampleData) html += '<div class="card" style="background:#fdf4e0;border-color:#ecd9a8"><b>Sample Data Chal Raha Hai</b><div class="muted">Ye sirf dekhne ke liye hai, apka asal hisab nahi. Menu mein ja kar sample clear kar sakte hain.</div></div>';
@@ -589,7 +598,9 @@
     /* Account filter as tiles in rows (no long list, no amounts). */
     var accTiles = '<button type="button" class="acc-tile' + (!filters.accountId ? ' sel' : '') +
       '" data-f-acc="" aria-pressed="' + (!filters.accountId) + '"><span class="an">All Accounts</span></button>' +
-      state.accounts.map(function (a) {
+      state.accounts.filter(function (a) {
+        return !C.isHiddenAccount(a) || filters.accountId === a.id;
+      }).map(function (a) {
         var on = filters.accountId === a.id;
         return '<button type="button" class="acc-tile' + (on ? ' sel' : '') +
           '" data-f-acc="' + a.id + '" aria-pressed="' + on + '">' +
@@ -896,23 +907,25 @@
         '<div class="mid"><div class="desc">' + esc(a.name) +
         (a.includeInTotal === false ? ' <span class="pill warn">Total se bahar</span>' : '') + '</div>' +
         '<div class="meta">Opening: ' + pkr(a.opening || 0) + '</div></div>' +
-        '<div class="right"><div class="amt ' + (b < 0 ? 'expense' : 'income') + '">' + pkr(b) + '</div></div></div>';
+        '<div class="right"><div class="amt ' + (b < 0 ? 'expense' : 'income') + '">' + pkr(b) + '</div>' +
+        '<button type="button" class="btn small hide-btn" data-hide-acc="' + a.id + '">' +
+        (C.isHiddenAccount(a) ? 'Show Karein' : 'Hide Karein') + '</button></div></div>';
     }
-    var visible = state.accounts.filter(function (a) { return !a.archived; });
-    var archived = state.accounts.filter(function (a) { return a.archived; });
+    var visible = state.accounts.filter(function (a) { return !C.isHiddenAccount(a); });
+    var archived = state.accounts.filter(function (a) { return C.isHiddenAccount(a); });
 
     var html = '<div class="card"><div class="what-head"><span class="label">All Accounts</span>' +
       '<span class="muted">What You Have</span></div>' +
       '<div class="big-amount' + (total < 0 ? ' neg' : '') + '" style="text-align:right">' + pkr(total) + '</div>' +
-      '<div class="muted">Band / purane accounts is total mein shamil nahi hain, jab tak aap kisi ko shamil na karein.</div></div>';
+      '<div class="muted">Band / chhupaye hue accounts is total mein shamil nahi hain.</div></div>';
 
     html += '<div class="card">' + visible.map(accRow).join('') +
       '<button class="btn primary big" id="addAccBtn">Add Account</button>' +
-      '<p class="muted">Account par tap karke naam, opening balance, “What You Have mein shamil karein” aur band/purana (archived) wala option badal sakte hain.</p></div>';
+      '<p class="muted">Account par tap karke naam, opening balance aur doosray options badal sakte hain. Band ya delete kiye hue account ko Hide Karein se chhupa dein — woh Home, entry tiles aur total mein nahi aayega, history mehfooz rahegi.</p></div>';
 
     if (archived.length) {
-      html += '<div class="card"><h2>Band / Purane Accounts (' + archived.length + ')</h2>' +
-        '<p class="muted">Ye purani application mein band ho chuke thay. History aur balance mehfooz hai, aur ye kul total mein shamil nahi hain. Chahein to tap karke dobara khol (unarchive) sakte hain ya total mein shamil kar sakte hain.</p>' +
+      html += '<div class="card"><h2>Band / Chhupaye Hue Accounts (' + archived.length + ')</h2>' +
+        '<p class="muted">Ye band ya chhupaye hue accounts hain. History aur balance mehfooz hai, aur ye Home, entry tiles aur kul total mein shamil nahi hain. Dobara istemal karna ho to Show Karein dabayein.</p>' +
         archived.map(accRow).join('') + '</div>';
     }
     el.innerHTML = html;
@@ -920,6 +933,16 @@
     el.querySelectorAll('[data-edit-acc]').forEach(function (x) {
       x.addEventListener('click', function () {
         accountModal(state.accounts.filter(function (a) { return a.id === x.dataset.editAcc; })[0]);
+      });
+    });
+    el.querySelectorAll('[data-hide-acc]').forEach(function (x) {
+      x.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var acc = state.accounts.filter(function (a) { return a.id === x.dataset.hideAcc; })[0];
+        if (!acc) return;
+        if (C.isHiddenAccount(acc)) { acc.hidden = false; acc.archived = false; toast('Account dobara show ho gaya.'); }
+        else { acc.hidden = true; toast('Account hide ho gaya. History mehfooz hai.'); }
+        save(); render();
       });
     });
   }
@@ -953,12 +976,12 @@
       if (!items.length) return '<p class="muted" style="padding:14px">Koi bank nahi mila. Naam dobara likh kar dekhein.</p>';
       return items.map(function (b) {
         return '<button type="button" class="acc-tile bank-tile" data-bank="' + b.id + '">' +
-          '<span class="bank-badge" style="background:' + b.color + '">' + esc(b.short) + '</span>' +
+          bankLogoHTML(b) +
           '<span class="an">' + esc(b.name) + '</span></button>';
       }).join('');
     }
     openModal('<h2>Add a Bank</h2>' +
-      '<p class="muted">Apna bank ya wallet select karein. Account par usi ka logo badge lagega.</p>' +
+      '<p class="muted">Apna bank ya wallet select karein. Account par usi ka original logo lagega.</p>' +
       '<input id="bankSearch" placeholder="Bank search karein — maslan JazzCash, Meezan, HBL">' +
       '<div class="acc-tiles bank-tiles" id="bankList">' + listHTML('') + '</div>' +
       '<button class="btn big" id="mBack">Back</button>');
@@ -997,7 +1020,7 @@
       '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Opening Balance (Rs.)</label>' +
       '<input id="mAccOpening" type="number" inputmode="decimal" step="any" value="' + (a ? a.opening || 0 : 0) + '">' +
       '<label class="check-row"><input type="checkbox" id="mAccInclude"' + (!a || a.includeInTotal !== false ? ' checked' : '') + '> Include in What You Have (kul total mein shamil karein)</label>' +
-      '<label class="check-row"><input type="checkbox" id="mAccArchived"' + (a && a.archived ? ' checked' : '') + '> Band / purana account hai (home par chhupayein, history rahegi)</label>' +
+      '<label class="check-row"><input type="checkbox" id="mAccArchived"' + (a && C.isHiddenAccount(a) ? ' checked' : '') + '> Hide Account — Band / Delete Kiya Hua (Home, entry tiles aur total mein na aaye, history rahegi)</label>' +
       '<button class="btn primary big" id="mAccSave">Save Account</button>' +
       (a && state.accounts.length > 1 ? '<button class="btn danger big" id="mAccDelete">Delete Account</button>' : '') +
       '<button class="btn big" id="mCancel">Cancel</button>');
@@ -1008,9 +1031,10 @@
       var opening = parseFloat($('mAccOpening').value) || 0;
       var include = $('mAccInclude').checked;
       var archived = $('mAccArchived').checked;
+      var hidden = archived;
       var wantPerson = $('mAccKind').value === 'person';
       if (a) {
-        a.name = name; a.opening = opening; a.includeInTotal = include; a.archived = archived;
+        a.name = name; a.opening = opening; a.includeInTotal = include; a.hidden = hidden; if (!hidden) a.archived = false;
         if (wantPerson) {
           a.kind = 'person'; a.bankId = '';
         } else {
@@ -1020,13 +1044,13 @@
         }
       } else if (wantPerson) {
         state.accounts.push({
-          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived,
+          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: false, hidden: hidden,
           bankId: '', kind: 'person'
         });
       } else {
         var m2 = bank || C.matchBank(name);
         state.accounts.push({
-          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: archived,
+          id: C.uid(), name: name, opening: opening, includeInTotal: include, archived: false, hidden: hidden,
           bankId: m2 ? m2.id : '', kind: m2 ? 'bank' : 'cash'
         });
       }
@@ -1034,11 +1058,16 @@
     });
     var d = $('mAccDelete');
     if (d) d.addEventListener('click', function () {
-      var used = state.transactions.some(function (t) { return t.accountId === a.id || t.toAccountId === a.id; });
-      if (used) { toast('Is account mein transactions hain, pehle woh badlein.'); return; }
-      if (!confirm('Ye account delete kar dein?')) return;
+      var chk = C.canDeleteAccount(state, a.id);
+      if (!chk.ok) {
+        if (confirm('Is account mein ' + chk.txCount + ' transactions hain, is liye delete karne se history kharab ho jayegi.\n\nIs ki jagah account ko Hide kar dein? Woh Home, entry tiles aur total mein nahi aayega, history mehfooz rahegi.')) {
+          a.hidden = true; save(); closeModal(); render(); toast('Account hide ho gaya. History mehfooz hai.');
+        }
+        return;
+      }
+      if (!confirm('Ye account hamesha ke liye delete kar dein? Is mein koi transaction nahi hai.')) return;
       state.accounts = state.accounts.filter(function (x) { return x.id !== a.id; });
-      save(); closeModal(); render();
+      save(); closeModal(); render(); toast('Account delete ho gaya.');
     });
   }
 
