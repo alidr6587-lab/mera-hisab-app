@@ -3,6 +3,7 @@
   'use strict';
 
   var APP_NAME = 'Mera Hisab'; /* <-- RENAME HERE: one constant changes the app name everywhere */
+  var APP_VERSION = 10; /* bump together with sw.js cache + ?v= asset URLs in index.html */
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
@@ -897,7 +898,7 @@
   var TAB_ORDER = ['home', 'money', 'add', 'insight', 'savings'];
 
   var api = {
-    APP_NAME: APP_NAME, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
+    APP_NAME: APP_NAME, APP_VERSION: APP_VERSION, uid: uid, parseAmount: parseAmount, parseDate: parseDate,
     evalAmountExpression: evalAmountExpression,
     BANKS: BANKS, TAB_ORDER: TAB_ORDER, matchBank: matchBank, bankById: bankById,
     accountKind: accountKind, accountBank: accountBank, bankLogo: bankLogo,

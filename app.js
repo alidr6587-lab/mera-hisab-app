@@ -290,6 +290,7 @@
   $('drawer').addEventListener('click', function (e) { if (e.target === $('drawer')) closeDrawer(); });
   document.querySelectorAll('.drawer-item').forEach(function (b) {
     b.addEventListener('click', function () {
+      if (!b.dataset.go) return; /* e.g. Update Check button, wired separately */
       if (b.dataset.go === 'more') goMore(b.dataset.scroll);
       else show(b.dataset.go);
     });
@@ -1096,6 +1097,7 @@
 
       '<div class="card" id="backupCard"><h2>Backup — Data Kabhi Na Phanse</h2>' +
       '<p class="muted">Apka data sirf isi phone mein hai, kisi server par nahi. Backup file nikaal kar Google Drive ya apne email mein rakh lein. Phone badle ya app band bhi ho jaye, ye file apka hisab wapas le aayegi.</p>' +
+      '<p class="muted"><b>App Version:</b> Version ' + C.APP_VERSION + '</p>' +
       '<p class="muted"><b>Last Backup:</b> ' + (state.settings.lastBackupAt
         ? fmtDate(state.settings.lastBackupAt.slice(0, 10)) : 'Abhi tak koi backup nahi liya') + '</p>' +
       '<button class="btn primary big" id="exportJsonBtn">Backup Now</button>' +
@@ -1491,6 +1493,7 @@
   document.title = C.APP_NAME;
   $('appName').textContent = C.APP_NAME;
   $('drawerAppName').textContent = C.APP_NAME;
+  if ($('appVersion')) $('appVersion').textContent = 'Version ' + C.APP_VERSION;
   selectedMonth = thisMonth();
   $('view-home').innerHTML = '<div class="card empty"><div class="glyph">🧾</div><p class="muted">Hisab load ho raha hai…</p></div>';
   loadState().then(function (loaded) {
@@ -1498,7 +1501,62 @@
     initLock();
     show('home');
   });
+  /* ---------- Auto-update ----------
+     WebView/HTTP cache can pin an old shell, so: versioned SW URL,
+     updateViaCache 'none', update check on load + focus/visibility,
+     and one guarded reload when a new SW takes control. */
+  var swRegistration = null;
+  var updateReloading = false;
+  function reloadOnceForUpdate() {
+    if (updateReloading) return;
+    try {
+      var key = 'mh-update-reloaded-v' + C.APP_VERSION;
+      if (sessionStorage.getItem(key)) return; /* loop guard */
+      sessionStorage.setItem(key, '1');
+    } catch (e) {}
+    updateReloading = true;
+    try { window.location.reload(); } catch (e) {}
+  }
+  function checkForUpdate(manual) {
+    if (manual && !navigator.onLine) {
+      toast('Internet band hai — update ke liye internet on karke dobara try karein.');
+      return;
+    }
+    if (manual) toast('Update check ho raha hai…');
+    var steps = [];
+    if (swRegistration) steps.push(swRegistration.update().catch(function () {}));
+    if (manual && window.caches) {
+      /* Drop cached shell so reload must fetch the newest files.
+         Hisab data (IndexedDB) is untouched. */
+      steps.push(caches.keys().then(function (keys) {
+        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      }).catch(function () {}));
+    }
+    Promise.all(steps).then(function () {
+      if (swRegistration && swRegistration.waiting) {
+        swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      if (manual) {
+        try { sessionStorage.removeItem('mh-update-reloaded-v' + C.APP_VERSION); } catch (e) {}
+        setTimeout(reloadOnceForUpdate, 600);
+      }
+    });
+  }
+  var updateBtn = $('updateCheckBtn');
+  if (updateBtn) updateBtn.addEventListener('click', function () { checkForUpdate(true); });
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadController) reloadOnceForUpdate(); /* new version took over */
+    });
+    navigator.serviceWorker.register('sw.js?v=' + C.APP_VERSION, { updateViaCache: 'none' })
+      .then(function (reg) {
+        swRegistration = reg;
+        reg.update().catch(function () {});
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden) reg.update().catch(function () {});
+        });
+        window.addEventListener('focus', function () { reg.update().catch(function () {}); });
+      }).catch(function () {});
   }
 })();

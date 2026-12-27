@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div id="lock" class="lock hidden">
@@ -42,7 +42,9 @@
     <button class="drawer-item" data-go="more" data-scroll="categoriesCard">✎&nbsp; Categories</button>
     <button class="drawer-item" data-go="more" data-scroll="pinCard">⚿&nbsp; PIN Lock</button>
     <button class="drawer-item" data-go="more" data-scroll="sampleCard">🧾&nbsp; Sample And Reset</button>
+    <button class="drawer-item" id="updateCheckBtn">⟳&nbsp; Update Check Karein</button>
     <p class="drawer-note">Data sirf isi phone mein rehta hai. Koi account ya login nahi.</p>
+    <p class="drawer-note" id="appVersion">Version 10</p>
   </div>
 </div>
 
@@ -68,7 +70,7 @@
 <div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="core.js"></script>
-<script src="app.js"></script>
+<script src="core.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
