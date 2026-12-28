@@ -158,7 +158,7 @@ details summary{cursor:pointer;font-weight:700;padding:8px 0}
 .backup-banner .btn{margin-top:10px}
 @media (max-width:380px){.acc-card .bal{font-size:11.5px}.bank-badge{font-size:10.5px;padding:3px 6px}}
 /* Round 3: category chips in rows, amount calculator */
-.cat-chips{display:flex;flex-wrap:wrap;gap:6px;padding:2px}
+.cat-chips{display:flex;flex-wrap:wrap;gap:6px;padding:2px;height:auto;max-height:none;overflow:visible}
 .cat-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:34px;padding:6px 10px;border:1.5px solid var(--line);border-radius:99px;background:#fff;color:var(--ink);font-size:13px;font-weight:650;cursor:pointer;line-height:1.2}
 .cat-chip .ci{font-size:13px;line-height:1;flex:0 0 auto}
 .cat-chip .cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -173,7 +173,7 @@ details summary{cursor:pointer;font-weight:700;padding:8px 0}
 .calc-keys button.calc-op{background:#e7f4ef;color:var(--green2);border-color:#bcdccf}
 
 /* Round 5: account tiles in rows (like category chips), no long lists */
-.acc-tiles{display:flex;flex-wrap:wrap;gap:6px;padding:2px;margin-bottom:6px}
+.acc-tiles{display:flex;flex-wrap:wrap;gap:6px;padding:2px;margin-bottom:6px;height:auto;max-height:none;overflow:visible}
 .acc-tile{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0;min-height:34px;padding:6px 10px;border:1.5px solid var(--line);border-radius:99px;background:#fff;color:var(--ink);font-size:13px;font-weight:650;cursor:pointer;line-height:1.2}
 .acc-tile .an{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .acc-tile .bank-badge{flex:0 0 auto}

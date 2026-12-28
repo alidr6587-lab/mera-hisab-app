@@ -1119,6 +1119,12 @@
       '<div class="card" id="budgetsCard"><h2>Monthly Budgets</h2>' + (budgetRows || '<p class="muted">Abhi koi budget nahi banaya.</p>') +
       '<button class="btn primary big" id="addBudgetBtn">Add Budget</button></div>' +
 
+      '<div class="card" id="duplicateCategoriesCard"><h2>Duplicate Categories</h2>' +
+      '<p class="muted">Purani application se aayi categories aur application ki apni categories aksar dohari ho jati hain, maslan Groceries aur Grocery. Ye button un ko pehchan kar pehle preview dikhayega — aap ke Confirm karne par hi merge hongi, transactions aur budgets mehfooz rahenge. "No Category" ko haath nahi lagaya jayega.</p>' +
+      '<button class="btn primary big" id="dupCatBtn">Duplicate Categories Merge Karein' +
+      (C.findDuplicateCategoryMerges(state).length
+        ? ' (' + C.findDuplicateCategoryMerges(state).length + ' mili hain)' : '') + '</button></div>' +
+
       '<div class="card" id="categoriesCard"><h2>Expense Categories</h2>' + catList(expCats) +
       '<button class="btn big" id="addExpCatBtn">Add Expense Category</button></div>' +
       '<div class="card"><h2>Income Categories</h2>' + catList(incCats) +
@@ -1146,6 +1152,7 @@
     $('exportCsvBtn').addEventListener('click', exportCSV);
     $('restoreFile').addEventListener('change', handleRestore);
     $('addBudgetBtn').addEventListener('click', function () { budgetModal(null); });
+    $('dupCatBtn').addEventListener('click', duplicateCategoriesModal);
     $('addExpCatBtn').addEventListener('click', function () { categoryModal(null, 'expense'); });
     $('addIncCatBtn').addEventListener('click', function () { categoryModal(null, 'income'); });
     $('pinBtn').addEventListener('click', pinModal);
@@ -1169,11 +1176,69 @@
     });
   }
 
+  /* Duplicate clean-up: preview first, merge only on his Confirm. */
+  function duplicateCategoriesModal() {
+    var merges = C.findDuplicateCategoryMerges(state);
+    if (!merges.length) {
+      openModal('<h2>Duplicate Categories Merge Karein</h2>' +
+        '<p class="muted">Koi duplicate category nahi mili. Categories pehle hi saaf hain.</p>' +
+        '<button class="btn big" id="mCancel">Band Karein</button>');
+      $('mCancel').addEventListener('click', closeModal);
+      return;
+    }
+    var rows = merges.map(function (m) {
+      return '<div class="detail-row"><div class="nm"><b>' + esc(m.fromName) + '</b> (' +
+        m.fromTxCount + ' transactions) → <b>' + esc(m.intoName) + '</b> (' + m.intoTxCount +
+        ' transactions)<div class="muted">' + (m.kind === 'income' ? 'Income' : 'Expense') +
+        ' category</div></div></div>';
+    }).join('');
+    openModal('<h2>Duplicate Categories Merge Karein</h2>' +
+      '<p class="muted">Ye ' + merges.length + ' categories dohari lagti hain. Confirm karne par left wali category ki tamam transactions aur budget right wali category mein chale jayenge, aur left wali category khatam ho jayegi. "No Category" ko haath nahi lagaya jayega.</p>' +
+      rows +
+      '<button class="btn primary big" id="dupCatConfirm">Confirm — Merge Kar Dein</button>' +
+      '<button class="btn big" id="mCancel">Cancel</button>');
+    $('mCancel').addEventListener('click', closeModal);
+    $('dupCatConfirm').addEventListener('click', function () {
+      var r = C.mergeCategories(state, merges);
+      save(); closeModal(); render();
+      toast(r.merged + ' duplicate categories merge ho gayin.');
+    });
+  }
+
+  /* Manual merge: this category → a target he picks himself. */
+  function mergeCategoryModal(c) {
+    var counts = C.categoryTxCounts(state);
+    var targets = state.categories.filter(function (x) {
+      return x.kind === c.kind && x.id !== c.id && !C.isNoCategory(x.name);
+    });
+    if (!targets.length) { toast('Merge karne ke liye doosri category nahi hai.'); return; }
+    var opts = targets.map(function (x) {
+      return '<option value="' + x.id + '">' + esc(x.name) + ' (' + (counts[x.id] || 0) + ' transactions)</option>';
+    }).join('');
+    openModal('<h2>Doosri Category Mein Merge Karein</h2>' +
+      '<p class="muted"><b>' + esc(c.name) + '</b> (' + (counts[c.id] || 0) +
+      ' transactions) ki tamam transactions aur budget neeche select ki hui category mein chale jayenge, aur <b>' +
+      esc(c.name) + '</b> khatam ho jayegi.</p>' +
+      '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Kis Category Mein Merge Karein</label>' +
+      '<select id="mMergeTarget">' + opts + '</select>' +
+      '<button class="btn primary big" id="mMergeConfirm">Confirm — Merge Kar Dein</button>' +
+      '<button class="btn big" id="mCancel">Cancel</button>');
+    $('mCancel').addEventListener('click', closeModal);
+    $('mMergeConfirm').addEventListener('click', function () {
+      var r = C.mergeCategory(state, c.id, $('mMergeTarget').value);
+      if (!r.ok) { toast('Merge nahi ho saka.'); return; }
+      save(); closeModal(); render();
+      toast('Category merge ho gayi. ' + r.movedTransactions + ' transactions doosri category mein chali gayin.');
+    });
+  }
+
   function categoryModal(c, kind) {
     openModal('<h2>' + (c ? 'Edit Category' : 'Add ' + (kind === 'income' ? 'Income' : 'Expense') + ' Category') + '</h2>' +
       '<label style="display:block;font-weight:700;color:var(--muted);margin:12px 0 6px">Category Name</label>' +
       '<input id="mCatName" value="' + esc(c ? c.name : '') + '" placeholder="Maslan: Petrol">' +
       '<button class="btn primary big" id="mCatSave">Save Category</button>' +
+      (c && !C.isNoCategory(c.name)
+        ? '<button class="btn big" id="mCatMerge">Doosri Category Mein Merge Karein</button>' : '') +
       (c ? '<button class="btn danger big" id="mCatDelete">Delete Category</button>' : '') +
       '<button class="btn big" id="mCancel">Cancel</button>');
     $('mCancel').addEventListener('click', closeModal);
@@ -1183,6 +1248,8 @@
       if (c) c.name = name; else state.categories.push({ id: C.uid(), name: name, kind: kind });
       save(); closeModal(); render(); toast('Category save ho gayi.');
     });
+    var mg = $('mCatMerge');
+    if (mg) mg.addEventListener('click', function () { mergeCategoryModal(c); });
     var d = $('mCatDelete');
     if (d) d.addEventListener('click', function () {
       if (!confirm('Ye category delete kar dein? Is ki purani transactions "Other" mein dikhengi.')) return;

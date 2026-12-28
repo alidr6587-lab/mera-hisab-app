@@ -3,7 +3,7 @@
   'use strict';
 
   var APP_NAME = 'Mera Hisab'; /* <-- RENAME HERE: one constant changes the app name everywhere */
-  var APP_VERSION = 10; /* bump together with sw.js cache + ?v= asset URLs in index.html */
+  var APP_VERSION = 11; /* bump together with sw.js cache + ?v= asset URLs in index.html */
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
@@ -594,6 +594,144 @@
     return spentByCategory(state, mk)[budget.categoryId] || 0;
   }
 
+  /* ---- Duplicate category clean-up ----
+     Imported categories often duplicate the built-in defaults
+     (Groceries/Grocery, Rent/Rent Paid, ...). Detection is conservative:
+     exact names after case/punctuation normalisation, plus a short list of
+     clear synonyms. Nothing merges without a preview + his Confirm in UI.
+     "No Category" is never touched. */
+  var CATEGORY_SYNONYMS = {
+    grocery: ['grocery', 'groceries', 'rashan', 'grocery and rashan'],
+    food: ['food', 'food and dining', 'food and drink', 'dining', 'dining out', 'restaurant', 'restaurants'],
+    utilities: ['utilities', 'utility', 'bills', 'utility bills', 'bills and utilities'],
+    rent: ['rent', 'rent paid', 'house rent'],
+    fuel: ['fuel', 'fuel and maintenance', 'petrol', 'petrol and maintenance', 'vehicle fuel'],
+    home: ['home', 'home maintenance', 'house', 'house maintenance'],
+    medical: ['medical', 'health', 'healthcare', 'health care', 'medical and health'],
+    transport: ['transport', 'transportation'],
+    mobile: ['mobile', 'mobile and internet', 'mobile internet', 'internet', 'phone and internet'],
+    clothing: ['clothing', 'clothes'],
+    charity: ['charity', 'zakat', 'charity zakat', 'charity and zakat'],
+    personal: ['personal', 'personal expense'],
+    'other-expense': ['other', 'other expense', 'miscellaneous', 'misc'],
+    loan: ['loan paid', 'loan repayment', 'loan'],
+    family: ['family', 'family expense'],
+    salary: ['salary', 'pay', 'monthly salary'],
+    'business-income': ['business', 'business income'],
+    'clinic-income': ['clinic', 'clinic income'],
+    'rent-received': ['rent received', 'rental income', 'rent income'],
+    'other-income': ['other income']
+  };
+  var CATEGORY_CANONICAL = {};
+  Object.keys(CATEGORY_SYNONYMS).forEach(function (key) {
+    CATEGORY_SYNONYMS[key].forEach(function (name) { CATEGORY_CANONICAL[name] = key; });
+  });
+  function normalizeCategoryName(name) {
+    return String(name || '').toLowerCase().replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function isNoCategory(name) { return normalizeCategoryName(name) === 'no category'; }
+  function categoryCanonicalKey(name) {
+    var n = normalizeCategoryName(name);
+    if (CATEGORY_CANONICAL[n]) return CATEGORY_CANONICAL[n];
+    /* Gentle plural fold for exact-ish duplicates: Groceries->grocery is in
+       the synonym list; this covers e.g. Bills/Bill, Expenses/Expense. */
+    var words = n.split(' ');
+    var last = words[words.length - 1];
+    if (/ies$/.test(last) && last.length > 4) words[words.length - 1] = last.slice(0, -3) + 'y';
+    else if (/s$/.test(last) && !/(ss|us)$/.test(last) && last.length > 4) words[words.length - 1] = last.slice(0, -1);
+    var folded = words.join(' ');
+    return CATEGORY_CANONICAL[folded] || folded;
+  }
+  function categoryTxCounts(state) {
+    var counts = {};
+    ((state && state.transactions) || []).forEach(function (t) {
+      if (t.categoryId) counts[t.categoryId] = (counts[t.categoryId] || 0) + 1;
+    });
+    return counts;
+  }
+  /* Preview list: [{fromId, fromName, intoId, intoName, kind,
+     fromTxCount, intoTxCount}]. Kept category = most transactions;
+     on a tie the non-default (his imported) name is kept. */
+  function findDuplicateCategoryMerges(state) {
+    var counts = categoryTxCounts(state);
+    var defaultNames = {};
+    defaultCategories().forEach(function (c) {
+      defaultNames[c.kind + '|' + normalizeCategoryName(c.name)] = true;
+    });
+    var groups = {};
+    ((state && state.categories) || []).forEach(function (c) {
+      if (isNoCategory(c.name)) return;
+      var key = c.kind + '|' + categoryCanonicalKey(c.name);
+      (groups[key] = groups[key] || []).push(c);
+    });
+    var merges = [];
+    Object.keys(groups).forEach(function (key) {
+      var list = groups[key];
+      if (list.length < 2) return;
+      var kept = list.slice().sort(function (a, b) {
+        var byCount = (counts[b.id] || 0) - (counts[a.id] || 0);
+        if (byCount) return byCount;
+        var aDef = defaultNames[a.kind + '|' + normalizeCategoryName(a.name)] ? 1 : 0;
+        var bDef = defaultNames[b.kind + '|' + normalizeCategoryName(b.name)] ? 1 : 0;
+        return aDef - bDef;
+      })[0];
+      list.forEach(function (c) {
+        if (c.id === kept.id) return;
+        merges.push({
+          fromId: c.id, fromName: c.name, intoId: kept.id, intoName: kept.name,
+          kind: c.kind, fromTxCount: counts[c.id] || 0, intoTxCount: counts[kept.id] || 0
+        });
+      });
+    });
+    return merges.sort(function (a, b) {
+      return a.kind === b.kind ? a.fromName.localeCompare(b.fromName) : (a.kind < b.kind ? -1 : 1);
+    });
+  }
+  /* Merge one category into another (same kind). Transactions move,
+     budgets remap (amounts add if both had a budget), source removed.
+     Transaction dedupeKeys are deliberately NOT rewritten: they carry the
+     original imported category name, so re-importing the old file still
+     dedupes instead of re-adding everything. */
+  function mergeCategory(state, fromId, intoId) {
+    var from = null, into = null;
+    (state.categories || []).forEach(function (c) {
+      if (c.id === fromId) from = c;
+      if (c.id === intoId) into = c;
+    });
+    if (!from || !into || from.id === into.id || from.kind !== into.kind ||
+        isNoCategory(from.name) || isNoCategory(into.name)) {
+      return { ok: false, movedTransactions: 0, mergedBudgets: 0 };
+    }
+    var moved = 0;
+    state.transactions.forEach(function (t) {
+      if (t.categoryId === from.id) { t.categoryId = into.id; moved++; }
+    });
+    var mergedBudgets = 0;
+    var intoBudget = null;
+    state.budgets.forEach(function (b) { if (b.categoryId === into.id) intoBudget = b; });
+    state.budgets = state.budgets.filter(function (b) {
+      if (b.categoryId !== from.id) return true;
+      mergedBudgets++;
+      if (intoBudget) { intoBudget.amount = (intoBudget.amount || 0) + (b.amount || 0); return false; }
+      b.categoryId = into.id; intoBudget = b; return true;
+    });
+    state.categories = state.categories.filter(function (c) { return c.id !== from.id; });
+    return { ok: true, movedTransactions: moved, mergedBudgets: mergedBudgets };
+  }
+  function mergeCategories(state, merges) {
+    var result = { merged: 0, movedTransactions: 0, mergedBudgets: 0 };
+    (merges || []).forEach(function (m) {
+      var r = mergeCategory(state, m.fromId, m.intoId);
+      if (r.ok) {
+        result.merged++;
+        result.movedTransactions += r.movedTransactions;
+        result.mergedBudgets += r.mergedBudgets;
+      }
+    });
+    return result;
+  }
+
   /* How many of the parsed transactions are already in state (multiset). */
   function countDuplicates(state, parsed) {
     var counts = {};
@@ -610,7 +748,7 @@
   /* Apply a parsed import onto state. Returns counts. Multiset dedupe:
      first import keeps every legitimate duplicate row; re-import adds 0. */
   function applyImport(state, parsed) {
-    var added = { accounts: 0, categories: 0, transactions: 0, duplicates: 0 };
+    var added = { accounts: 0, categories: 0, transactions: 0, duplicates: 0, droppedDefaultCategories: 0 };
     var accByName = {}, catByKey = {};
     state.accounts.forEach(function (a) { accByName[keyOf(a.name)] = a; });
     state.categories.forEach(function (c) { catByKey[keyOf(c.name) + '|' + c.kind] = c; });
@@ -640,6 +778,36 @@
         }
       }
     });
+    /* Drop unused built-in default categories that near-duplicate an
+       imported category (Groceries default vs imported Grocery), so the
+       entry chips do not double up. Only defaults with no transactions
+       and no budget are dropped; an exact-name match is reused as-is. */
+    (function dropUnusedDuplicateDefaults() {
+      var counts = categoryTxCounts(state);
+      var budgetCats = {};
+      state.budgets.forEach(function (b) { budgetCats[b.categoryId] = true; });
+      var defaultNames = {};
+      defaultCategories().forEach(function (c) {
+        defaultNames[c.kind + '|' + normalizeCategoryName(c.name)] = true;
+      });
+      var importedCanonical = {}, importedExact = {};
+      parsed.categories.forEach(function (pc) {
+        if (isNoCategory(pc.name)) return;
+        importedCanonical[pc.kind + '|' + categoryCanonicalKey(pc.name)] = true;
+        importedExact[pc.kind + '|' + normalizeCategoryName(pc.name)] = true;
+      });
+      state.categories = state.categories.filter(function (c) {
+        var drop = defaultNames[c.kind + '|' + normalizeCategoryName(c.name)] &&
+          !counts[c.id] && !budgetCats[c.id] && !isNoCategory(c.name) &&
+          importedCanonical[c.kind + '|' + categoryCanonicalKey(c.name)] &&
+          !importedExact[c.kind + '|' + normalizeCategoryName(c.name)];
+        if (drop) {
+          added.droppedDefaultCategories++;
+          delete catByKey[keyOf(c.name) + '|' + c.kind];
+        }
+        return !drop;
+      });
+    })();
     parsed.categories.forEach(function (pc) {
       var key = keyOf(pc.name) + '|' + pc.kind;
       if (!catByKey[key]) {
@@ -912,6 +1080,10 @@
     categoryByKind: categoryByKind, donutSegments: donutSegments,
     monthShift: monthShift, goalProgress: goalProgress, savingsTotals: savingsTotals,
     budgetSpent: budgetSpent,
+    normalizeCategoryName: normalizeCategoryName, categoryCanonicalKey: categoryCanonicalKey,
+    isNoCategory: isNoCategory, categoryTxCounts: categoryTxCounts,
+    findDuplicateCategoryMerges: findDuplicateCategoryMerges,
+    mergeCategory: mergeCategory, mergeCategories: mergeCategories,
     spentByCategory: spentByCategory, countDuplicates: countDuplicates,
     applyImport: applyImport, emptyState: emptyState, normalizeState: normalizeState,
     monthKey: monthKey
